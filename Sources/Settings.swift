@@ -1,0 +1,42 @@
+import Foundation
+
+/// User preferences over UserDefaults. Read at call time so changes in the Settings window apply to the next dictation.
+enum Settings {
+    private static let d = UserDefaults.standard
+
+    static var cleanup: Bool {
+        get { d.object(forKey: "cleanup") as? Bool ?? true }
+        set { d.set(newValue, forKey: "cleanup") }
+    }
+    static var notesFolder: String? {
+        get { d.string(forKey: "notesFolder") }
+        set { d.set(newValue, forKey: "notesFolder") }
+    }
+    static var vocabulary: String {
+        get { d.string(forKey: "vocabulary") ?? "" }
+        set { d.set(newValue, forKey: "vocabulary") }
+    }
+    static var sttModel: String {
+        get { d.string(forKey: "sttModel") ?? "whisper-large-v3" }
+        set { d.set(newValue, forKey: "sttModel") }
+    }
+    static var cleanupModel: String {
+        get { d.string(forKey: "cleanupModel") ?? "qwen/qwen3.8-27b" }
+        set { d.set(newValue, forKey: "cleanupModel") }
+    }
+    static var onboarded: Bool {
+        get { d.bool(forKey: "onboarded") }
+        set { d.set(newValue, forKey: "onboarded") }
+    }
+
+    /// Comma or newline separated, trimmed, deduped, capped so the STT prompt stays small.
+    static var vocabularyWords: [String] {
+        var seen = Set<String>(), out: [String] = []
+        for w in vocabulary.split(whereSeparator: { $0 == "," || $0.isNewline }) {
+            let t = w.trimmingCharacters(in: .whitespaces)
+            if !t.isEmpty, seen.insert(t).inserted { out.append(t) }
+            if out.count == 60 { break }
+        }
+        return out
+    }
+}

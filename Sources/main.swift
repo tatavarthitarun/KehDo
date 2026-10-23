@@ -39,7 +39,7 @@ final class Pill {
     func hide() { panel.orderOut(nil) }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let hotkey = Hotkey()
     private let recorder = Recorder()
@@ -48,10 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var recordingSince: Date?
     private var hotkeyRetry: Timer?
 
-    private var cleanupOn: Bool {
-        get { UserDefaults.standard.object(forKey: "cleanup") as? Bool ?? true }
-        set { UserDefaults.standard.set(newValue, forKey: "cleanup") }
-    }
+    private var cleanItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         setIcon(recording: false)
@@ -67,7 +64,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             UserDefaults.standard.set(true, forKey: "loginItemSet")
             buildMenu()
         }
-        if Keychain.get() == nil { DispatchQueue.main.async { self.askForKey() } }
+        if !Settings.onboarded || Keychain.get() == nil || !AXIsProcessTrusted() || !CGPreflightListenEventAccess() {
+            DispatchQueue.main.async { WindowController.welcome.show() }
+        }
     }
 
     // MARK: permissions
@@ -118,7 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         pill.show("Thinking…")
-        let useCleanup = cleanupOn
+        let useCleanup = Settings.cleanup
 
         Task {
             var log: [String: Any] = ["mode": mode == .paste ? "paste" : "note",
@@ -215,36 +214,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             m.addItem(warn)
         }
         m.addItem(.separator())
+        let prefs = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+        prefs.target = self
+        m.addItem(prefs)
+        m.addItem(.separator())
         let clean = NSMenuItem(title: "AI cleanup", action: #selector(toggleCleanup), keyEquivalent: "")
-        clean.state = cleanupOn ? .on : .off
+        clean.state = Settings.cleanup ? .on : .off
         clean.target = self
         m.addItem(clean)
-        let login = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        login.target = self
-        m.addItem(login)
+        cleanItem = clean
         let eval = NSMenuItem(title: "Record evaluation clips", action: #selector(toggleEval), keyEquivalent: "")
         eval.state = EvalClips.on ? .on : .off
         eval.target = self
         m.addItem(eval)
-        for (title, sel) in [("Set Groq API key…", #selector(askForKey)),
-                             ("Open notes folder", #selector(openNotes)),
+        for (title, sel) in [("Open notes folder", #selector(openNotes)),
                              ("Open timings log", #selector(openTimings))] {
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; m.addItem(i)
         }
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quit KehDo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        m.delegate = self
         status.menu = m
     }
 
-    @objc private func toggleCleanup() { cleanupOn.toggle(); buildMenu() }
+    /// The Settings window can flip AI cleanup while the menu is closed.
+    func menuNeedsUpdate(_ menu: NSMenu) { cleanItem?.state = Settings.cleanup ? .on : .off }
 
-    @objc private func toggleLogin() {
-        let svc = SMAppService.mainApp
-        do { if svc.status == .enabled { try svc.unregister() } else { try svc.register() } }
-        catch { fail("Could not change login item: \(error.localizedDescription)") }
-        buildMenu()
-    }
+    @objc private func openSettings() { WindowController.settings.show() }
+
+    @objc private func toggleCleanup() { Settings.cleanup.toggle(); buildMenu() }
 
     @objc private func toggleEval() { EvalClips.on.toggle(); buildMenu() }
 
@@ -260,23 +258,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func openTimings() {
         if !FileManager.default.fileExists(atPath: Timings.file.path) { try? Data().write(to: Timings.file) }
         NSWorkspace.shared.open(Timings.file)
-    }
-
-    @objc private func askForKey() {
-        let a = NSAlert()
-        a.messageText = "Groq API key"
-        a.informativeText = "Free at console.groq.com/keys. Stored in your macOS Keychain, never in a file."
-        let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
-        field.placeholderString = "gsk_…"
-        a.accessoryView = field
-        a.addButton(withTitle: "Save")
-        a.addButton(withTitle: "Cancel")
-        NSApp.activate(ignoringOtherApps: true)
-        a.window.initialFirstResponder = field
-        if a.runModal() == .alertFirstButtonReturn {
-            let key = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !key.isEmpty { Keychain.set(key) }
-        }
     }
 }
 

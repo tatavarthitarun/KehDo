@@ -12,7 +12,7 @@ Free Wispr Flow replacement for macOS: hold right Option, speak English or Hingl
 
 ## Layout
 - `Sources/main.swift` — app delegate, menu, listening pill, the record → transcribe → clean → paste pipeline
-- `Sources/Hotkey.swift` — `CGEventTap` hold-to-talk on bare right Option (paste) / right Command (note)
+- `Sources/Hotkey.swift` — `CGEventTap` hold-to-talk on bare right Option/Alt (paste) / right Control (note)
 - `Sources/Recorder.swift` — `AVAudioEngine` → 16 kHz mono Int16, energy VAD trim, WAV encode
 - `Sources/Groq.swift` — Whisper transcription + chat cleanup, cleanup prompt in `Prompts`
 - `Sources/Output.swift` — paste with clipboard restore, LifeOS note writer, Keychain, timings log

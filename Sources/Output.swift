@@ -35,7 +35,7 @@ enum Paster {
 /// Appends a cleaned note to today's file in the notes folder (LifeOS inbox by default).
 enum NoteWriter {
     static var folder: URL {
-        if let custom = UserDefaults.standard.string(forKey: "notesFolder") {
+        if let custom = Settings.notesFolder {
             return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
         }
         let home = FileManager.default.homeDirectoryForCurrentUser

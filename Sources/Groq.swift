@@ -4,7 +4,7 @@ enum GroqError: LocalizedError {
     case noKey, http(Int, String), badResponse
     var errorDescription: String? {
         switch self {
-        case .noKey: return "No Groq API key. Set one from the KehDo menu."
+        case .noKey: return "No Groq API key. Add one in KehDo Settings."
         case .http(let code, let body): return "Groq HTTP \(code): \(body.prefix(200))"
         case .badResponse: return "Unexpected response from Groq."
         }
@@ -20,8 +20,8 @@ final class Groq {
     /// Not the turbo model: on the KehDo harness turbo translated Hinglish into English
     /// ("kya scene hai" -> "What is that?"); large-v3 keeps the words and writes Hindi in Devanagari,
     /// which the cleanup step romanizes. Hinglish WER 0.58 -> 0.24 (2026-10-23 run).
-    var sttModel = "whisper-large-v3"
-    var cleanupModel = "qwen/qwen3.8-27b"
+    var sttModel: String { Settings.sttModel }
+    var cleanupModel: String { Settings.cleanupModel }
     /// Qwen thinks before answering unless told not to; thinking adds latency and nothing to a cleanup.
     var cleanupReasoning = "none"
     /// Whisper continues the style of its prompt, so a romanized Hinglish line nudges it
@@ -56,7 +56,9 @@ final class Groq {
         field("model", sttModel)
         field("response_format", "json")
         field("temperature", "0")
-        if !sttPrompt.isEmpty { field("prompt", sttPrompt) }
+        let words = Settings.vocabularyWords
+        let prompt = words.isEmpty ? sttPrompt : String((sttPrompt + " " + words.joined(separator: ", ")).prefix(600))
+        if !prompt.isEmpty { field("prompt", prompt) }
         body.append("--\(boundary)\r\nContent-Disposition: form-data; name=\"file\"; filename=\"clip.wav\"\r\nContent-Type: audio/wav\r\n\r\n".data(using: .utf8)!)
         body.append(wav)
         body.append("\r\n--\(boundary)--\r\n".data(using: .utf8)!)
@@ -86,12 +88,14 @@ final class Groq {
     private func cleanup(_ transcript: String, model: String, reasoning: String) async throws -> String {
         guard let key = apiKey() else { throw GroqError.noKey }
         lastCleanupModel = model
+        let words = Settings.vocabularyWords
+        let system = words.isEmpty ? Prompts.cleanup : Prompts.cleanup + "\nSpell these words exactly as written when they occur: \(words.joined(separator: ", "))."
         let payload: [String: Any] = [
             "model": model,
             "temperature": 0,
             "reasoning_effort": reasoning,
             "messages": [
-                ["role": "system", "content": Prompts.cleanup],
+                ["role": "system", "content": system],
                 ["role": "user", "content": "<transcript>\n\(transcript)\n</transcript>"],
             ],
         ]
