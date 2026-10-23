@@ -2,41 +2,255 @@ import Cocoa
 import AVFoundation
 import ServiceManagement
 
-/// Small floating pill at the bottom of the screen: shows the user we heard them.
+/// Quiet orb: a 44pt dark glass circle at the bottom of the screen. Live level bars while listening,
+/// three bouncing dots while thinking, and it only widens to say "Pasted" or to show a problem.
 final class Pill {
+    private enum State { case listening, thinking, done, message }
+
     private let panel: NSPanel
+    private let bg = NSVisualEffectView()
+    private let content = NSView()
+    private let barHost = NSView()
+    private var bars: [CALayer] = []
+    private let dotHost = NSView()
+    private var dots: [CALayer] = []
+    private let symbol = NSImageView()
     private let label = NSTextField(labelWithString: "")
 
+    /// Reads the live mic level (0...1); set by the app delegate.
+    var levelProvider: (() -> Double)?
+    private var levels = [Double](repeating: 0, count: Pill.barCount)
+    private var levelTimer: Timer?
+    private var generation = 0
+
+    private static let barCount = 9
+    private static let barsW = CGFloat(barCount) * 3 + CGFloat(barCount - 1) * 3
+    private static let dotsW: CGFloat = 5 * 3 + 4 * 2
+    private static let height: CGFloat = 44
+    private static let accent = NSColor(srgbRed: 0xE8 / 255, green: 0x59 / 255, blue: 0x0C / 255, alpha: 1)
+
     init() {
-        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 170, height: 36),
+        panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: Pill.height, height: Pill.height),
                         styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
         panel.isOpaque = false
         panel.backgroundColor = .clear
+        panel.hasShadow = true
         panel.ignoresMouseEvents = true
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
-        let bg = NSVisualEffectView(frame: panel.contentView!.bounds)
+
         bg.material = .hudWindow
+        bg.appearance = NSAppearance(named: .vibrantDark)
         bg.state = .active
+        bg.blendingMode = .behindWindow
         bg.wantsLayer = true
-        bg.layer?.cornerRadius = 18
-        label.font = .systemFont(ofSize: 13, weight: .medium)
-        label.alignment = .center
-        label.frame = NSRect(x: 0, y: 9, width: 170, height: 18)
-        bg.addSubview(label)
+        bg.layer?.cornerRadius = Pill.height / 2
+        bg.layer?.masksToBounds = true
+        bg.layer?.borderWidth = 0.5
+        bg.layer?.borderColor = NSColor.white.withAlphaComponent(0.12).cgColor
         panel.contentView = bg
-    }
 
-    func show(_ text: String) {
-        label.stringValue = text
-        if let screen = NSScreen.main {
-            let f = screen.visibleFrame
-            panel.setFrameOrigin(NSPoint(x: f.midX - 85, y: f.minY + 40))
+        content.wantsLayer = true
+        content.autoresizingMask = [.minXMargin, .maxXMargin]
+        bg.addSubview(content)
+
+        barHost.wantsLayer = true
+        content.addSubview(barHost)
+        for _ in 0..<Pill.barCount {
+            let l = CALayer()
+            l.backgroundColor = Pill.accent.cgColor
+            l.cornerRadius = 1.5
+            barHost.layer?.addSublayer(l)
+            bars.append(l)
         }
-        panel.orderFrontRegardless()
+
+        dotHost.wantsLayer = true
+        content.addSubview(dotHost)
+        for i in 0..<3 {
+            let l = CALayer()
+            l.backgroundColor = Pill.accent.cgColor
+            l.cornerRadius = 2.5
+            l.frame = CGRect(x: CGFloat(i) * 9, y: (Pill.height - 5) / 2, width: 5, height: 5)
+            dotHost.layer?.addSublayer(l)
+            dots.append(l)
+        }
+
+        symbol.imageScaling = .scaleProportionallyUpOrDown
+        content.addSubview(symbol)
+
+        label.font = .systemFont(ofSize: 13, weight: .medium)
+        label.textColor = .white
+        label.lineBreakMode = .byTruncatingTail
+        content.addSubview(label)
     }
 
-    func hide() { panel.orderOut(nil) }
+    // MARK: states
+
+    /// `text` is only for eval-clip mode (the clip number); normally the orb shows bars and no words.
+    func showListening(_ text: String?) {
+        levels = [Double](repeating: 0, count: Pill.barCount)
+        layout(.listening, text: text ?? "")
+        applyBars()
+        levelTimer?.invalidate()
+        levelTimer = Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in self?.tick() }
+        present(autoHide: nil)
+    }
+
+    func showThinking() {
+        stopLevels()
+        layout(.thinking, text: "")
+        startDots()
+        present(autoHide: nil)
+    }
+
+    func showDone(_ text: String) {
+        stopLevels()
+        setSymbol("checkmark", color: .systemGreen)
+        layout(.done, text: text)
+        present(autoHide: 0.9)
+    }
+
+    func showMessage(_ text: String) {
+        stopLevels()
+        setSymbol("exclamationmark.circle", color: .systemOrange)
+        layout(.message, text: text)
+        present(autoHide: 1.5)
+    }
+
+    func hide() {
+        stopLevels()
+        generation += 1
+        let gen = generation
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.15
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            guard let self, self.generation == gen else { return }
+            self.panel.orderOut(nil)
+            self.stopDots()
+        })
+    }
+
+    // MARK: internals
+
+    private func stopLevels() { levelTimer?.invalidate(); levelTimer = nil }
+
+    private func tick() {
+        levels.removeFirst()
+        levels.append(levelProvider?() ?? 0)
+        applyBars()
+    }
+
+    private func applyBars() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let midY = barHost.bounds.midY
+        for (i, l) in bars.enumerated() {
+            let h = 4 + CGFloat(min(1, levels[i])) * 18
+            l.frame = CGRect(x: CGFloat(i) * 6, y: midY - h / 2, width: 3, height: h)
+        }
+        CATransaction.commit()
+    }
+
+    private func startDots() {
+        stopDots()
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        for (i, l) in dots.enumerated() {
+            let bounce = CAKeyframeAnimation(keyPath: "transform.translation.y")
+            bounce.values = [0, 5, 0, 0]       // +y is up in this layer space
+            bounce.keyTimes = [0, 0.4, 0.8, 1]
+            let fade = CAKeyframeAnimation(keyPath: "opacity")
+            fade.values = [0.5, 1, 0.5, 0.5]
+            fade.keyTimes = [0, 0.4, 0.8, 1]
+            let g = CAAnimationGroup()
+            g.animations = [bounce, fade]
+            g.duration = 0.9
+            g.repeatCount = .infinity
+            g.beginTime = CACurrentMediaTime() + Double(i) * 0.15
+            g.fillMode = .backwards
+            l.add(g, forKey: "bounce")
+        }
+    }
+
+    private func stopDots() { dots.forEach { $0.removeAllAnimations() } }
+
+    private func setSymbol(_ name: String, color: NSColor) {
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .bold).applying(.init(paletteColors: [color]))
+        symbol.image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(cfg)
+    }
+
+    /// Sizes the content for the state and animates the orb to the width that fits it, staying centered.
+    private func layout(_ state: State, text: String) {
+        let h = Pill.height
+        let hasText = !text.isEmpty
+        label.stringValue = text
+        label.font = .systemFont(ofSize: state == .listening ? 11 : 13, weight: .medium)
+        label.sizeToFit()
+        let labelW = hasText ? min(label.frame.width, 300) : 0
+        let labelH = label.frame.height
+
+        barHost.isHidden = state != .listening
+        dotHost.isHidden = state != .thinking
+        symbol.isHidden = state != .done && state != .message
+        label.isHidden = !hasText
+
+        var total: CGFloat
+        var width = Pill.height
+        switch state {
+        case .listening:
+            total = Pill.barsW + (hasText ? 8 + labelW : 0)
+            if hasText { width = total + 32 }
+            barHost.frame = NSRect(x: 0, y: (h - 24) / 2, width: Pill.barsW, height: 24)
+            label.frame = NSRect(x: Pill.barsW + 8, y: (h - labelH) / 2, width: labelW, height: labelH)
+        case .thinking:
+            total = Pill.dotsW
+            dotHost.frame = NSRect(x: 0, y: 0, width: Pill.dotsW, height: h)
+        case .done, .message:
+            total = 16 + 6 + labelW
+            width = total + 32
+            symbol.frame = NSRect(x: 0, y: (h - 16) / 2, width: 16, height: 16)
+            label.frame = NSRect(x: 22, y: (h - labelH) / 2, width: labelW, height: labelH)
+        }
+        width = max(Pill.height, width)
+
+        // Content is centered in the current width; its margins keep it centered while the panel animates.
+        content.frame = NSRect(x: (bg.bounds.width - total) / 2, y: 0, width: total, height: h)
+        let frame = targetFrame(width: width)
+        if panel.isVisible && abs(panel.frame.width - width) > 0.5 {
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0.2
+                ctx.allowsImplicitAnimation = true
+                panel.animator().setFrame(frame, display: true)
+            }
+        } else {
+            panel.setFrame(frame, display: true)
+            content.frame = NSRect(x: (width - total) / 2, y: 0, width: total, height: h)
+        }
+    }
+
+    private func targetFrame(width: CGFloat) -> NSRect {
+        let mouse = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) } ?? NSScreen.main
+        let f = screen?.visibleFrame ?? .zero
+        return NSRect(x: f.midX - width / 2, y: f.minY + 40, width: width, height: Pill.height)
+    }
+
+    private func present(autoHide: TimeInterval?) {
+        generation += 1
+        let gen = generation
+        if !panel.isVisible { panel.alphaValue = 0 }
+        panel.orderFrontRegardless()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            panel.animator().alphaValue = 1
+        }
+        if let t = autoHide {
+            DispatchQueue.main.asyncAfter(deadline: .now() + t) { [weak self] in
+                guard let self, self.generation == gen else { return }
+                self.hide()
+            }
+        }
+    }
 }
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
@@ -52,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ note: Notification) {
         setIcon(recording: false)
+        pill.levelProvider = { [weak self] in self?.recorder.level ?? 0 }
         installEditMenu()
         buildMenu()
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
@@ -92,7 +307,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             recordingSince = Date()
             groq.warm()
             setIcon(recording: true)
-            pill.show(EvalClips.on ? "● Eval clip \(EvalClips.next)" : mode == .paste ? "● Listening" : "● Note for LifeOS")
+            pill.showListening(EvalClips.on ? "Eval clip \(EvalClips.next)" : nil)
         } catch {
             fail("Mic error: \(error.localizedDescription)")
         }
@@ -116,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             flash(recorder.peakRMS < 50 ? "No sound from mic" : "Didn't catch that")
             return
         }
-        pill.show("Thinking…")
+        pill.showThinking()
         let useCleanup = Settings.cleanup
 
         Task {
@@ -147,19 +362,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 groq.retries = 0; groq.lastRetryReason = nil
                 let final = text
                 await MainActor.run {
-                    self.pill.hide()
-                    guard !final.isEmpty else { return }
+                    guard !final.isEmpty else { self.pill.hide(); return }
                     if mode == .paste {
                         Paster.paste(final)
+                        self.pill.showDone("Pasted")
                     } else {
-                        do { try NoteWriter.append(final); self.flash("Saved to notes") }
-                        catch { self.fail("Could not save note: \(error.localizedDescription)") }
+                        do { try NoteWriter.append(final); self.pill.showDone("Saved to notes") }
+                        catch { self.pill.showMessage("Could not save note") }
                     }
                 }
                 log["total_ms"] = ms(since: released)
             } catch {
                 log["error"] = error.localizedDescription
-                await MainActor.run { self.fail(error.localizedDescription) }
+                await MainActor.run { self.pill.showMessage(Self.shortMessage(for: error)) }
             }
             Timings.log(log)
         }
@@ -167,9 +382,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func ms(since d: Date) -> Int { Int(Date().timeIntervalSince(d) * 1000) }
 
-    private func flash(_ text: String) {
-        pill.show(text)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { self.pill.hide() }
+    private func flash(_ text: String) { pill.showMessage(text) }
+
+    /// Short pill text for a pipeline error; the full text still goes to the timings log.
+    private static func shortMessage(for error: Error) -> String {
+        if let g = error as? GroqError {
+            if case .noKey = g { return "Add your Groq key" }
+            if g.isRateLimit { return "Rate limited, try again" }
+            return "Groq error, try again"
+        }
+        if error is URLError { return "No connection" }
+        return "Something went wrong"
     }
 
     private func fail(_ message: String) {
@@ -199,9 +422,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func setIcon(recording: Bool) {
-        let name = recording ? "mic.fill" : "waveform"
-        status.button?.image = NSImage(systemSymbolName: name, accessibilityDescription: "KehDo")
+        if recording {
+            status.button?.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "KehDo")
+        } else {
+            status.button?.image = Self.menuBarGlyph
+        }
     }
+
+    /// Template image of the Devanagari "क", so it follows light/dark menu bars.
+    private static let menuBarGlyph: NSImage = {
+        let font = NSFont(name: "KohinoorDevanagari-Bold", size: 15) ?? NSFont.systemFont(ofSize: 15, weight: .bold)
+        let str = NSAttributedString(string: "\u{0915}", attributes: [.font: font, .foregroundColor: NSColor.black])
+        let size = NSSize(width: ceil(str.size().width) + 2, height: 18)
+        let img = NSImage(size: size, flipped: false) { rect in
+            let s = str.size()
+            str.draw(at: NSPoint(x: (rect.width - s.width) / 2, y: (rect.height - s.height) / 2))
+            return true
+        }
+        img.isTemplate = true
+        img.accessibilityDescription = "KehDo"
+        return img
+    }()
 
     private func buildMenu() {
         let m = NSMenu()

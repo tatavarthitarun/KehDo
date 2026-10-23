@@ -1,0 +1,306 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KehDo design options</title>
+<style>
+:root {
+  --ink: #1F3A93; --saffron: #E8590C; --margin: #D64545; --ruled: #C9D8F0;
+  --bg: #ECECEE; --win: #FFFFFF; --text: #1D1D1F; --muted: #6E6E73; --line: #D9D9DE;
+  --ok: #28A745; --chrome: #E8E8EA;
+}
+:root[data-theme="dark"] {
+  --bg: #1A1A1C; --win: #2A2A2D; --text: #F2F2F4; --muted: #9A9AA0; --line: #3A3A3E;
+  --ruled: #2E3A57; --chrome: #333336; --ink: #7D9BFF;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 15px/1.5 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Helvetica Neue", sans-serif; }
+.deva { font-family: "Kohinoor Devanagari", "Devanagari Sangam MN", "ITF Devanagari", sans-serif; }
+header.page { max-width: 1180px; margin: 0 auto; padding: 32px 16px 8px; display: flex; gap: 16px;
+  align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+header.page h1 { margin: 0; font-size: 26px; }
+header.page p { margin: 4px 0 0; color: var(--muted); }
+button.toggle { font: inherit; padding: 6px 14px; border-radius: 8px; border: 1px solid var(--line);
+  background: var(--win); color: var(--text); cursor: pointer; }
+section { max-width: 1180px; margin: 0 auto; padding: 24px 16px; }
+section > h2 { font-size: 20px; margin: 0 0 4px; }
+section > p { margin: 0 0 16px; color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.opt { background: var(--win); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
+.opt h3 { margin: 0 0 2px; font-size: 16px; }
+.opt h3 b { color: var(--saffron); margin-right: 6px; }
+.opt .why { margin: 0 0 14px; color: var(--muted); font-size: 13px; }
+.stage { display: flex; align-items: center; justify-content: center; gap: 18px; min-height: 170px;
+  border-radius: 10px; background: var(--bg); padding: 16px; }
+.stage.dark { background: #3b4252 url() ; background: linear-gradient(#55607a, #39404f); }
+.small { display: flex; gap: 10px; align-items: flex-end; }
+.cap { font-size: 11px; color: var(--muted); text-align: center; margin-top: 4px; }
+
+/* ---------- pills ---------- */
+.pill { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 18px; border-radius: 22px;
+  font-size: 13px; font-weight: 500; transition: width .25s, padding .25s; white-space: nowrap; }
+.p1 { background: rgba(28,28,30,.82); color: #fff; box-shadow: 0 6px 20px rgba(0,0,0,.25), inset 0 0 0 .5px rgba(255,255,255,.12); backdrop-filter: blur(20px); }
+.p2 { background: #FBFBFD; color: #1F3A93; box-shadow: 0 6px 20px rgba(0,0,0,.18), inset 0 0 0 1px #DCE3F2; }
+.p3 { background: rgba(28,28,30,.82); color: #fff; justify-content: center; padding: 0; width: 44px;
+  box-shadow: 0 6px 20px rgba(0,0,0,.25), inset 0 0 0 .5px rgba(255,255,255,.12); }
+.p3.wide { width: 128px; padding: 0 16px; }
+.bars { display: flex; align-items: center; gap: 3px; height: 24px; }
+.bars i { display: block; width: 3px; border-radius: 2px; background: var(--saffron); height: 4px; transition: height .08s; }
+.p2 .bars i { background: #1F3A93; }
+.dot { width: 7px; height: 7px; border-radius: 50%; background: var(--saffron); flex: none; }
+.dots { display: flex; gap: 4px; }
+.dots i { width: 5px; height: 5px; border-radius: 50%; background: var(--saffron); animation: bounce .9s infinite; }
+.dots i:nth-child(2) { animation-delay: .15s; } .dots i:nth-child(3) { animation-delay: .3s; }
+@keyframes bounce { 0%, 80%, 100% { transform: translateY(0); opacity: .5 } 40% { transform: translateY(-5px); opacity: 1 } }
+.check { color: #34C759; font-weight: 700; font-size: 16px; }
+.ring { width: 14px; height: 14px; border-radius: 50%; border: 2px solid rgba(31,58,147,.25); border-top-color: #1F3A93; animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg) } }
+.hide { display: none !important; }
+
+/* ---------- mac window ---------- */
+.mac { width: 100%; max-width: 380px; margin: 0 auto; background: var(--win); border-radius: 12px; overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0,0,0,.18), 0 0 0 .5px var(--line); }
+.mac .bar { height: 28px; background: var(--chrome); display: flex; align-items: center; gap: 7px; padding: 0 10px; }
+.mac .bar i { width: 11px; height: 11px; border-radius: 50%; background: #FF5F57; }
+.mac .bar i:nth-child(2) { background: #FEBC2E; } .mac .bar i:nth-child(3) { background: #28C840; }
+.mac .body { padding: 18px 20px 16px; font-size: 13px; }
+.row { display: flex; align-items: center; gap: 10px; padding: 7px 0; }
+.row .grow { flex: 1; }
+.tick { width: 18px; height: 18px; border-radius: 50%; background: var(--ok); color: #fff; font-size: 11px;
+  display: grid; place-items: center; flex: none; }
+.todo { width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--saffron); flex: none; }
+.btn { font: inherit; font-size: 12px; padding: 4px 12px; border-radius: 6px; border: 1px solid var(--line);
+  background: var(--win); color: var(--text); cursor: pointer; }
+.btn.go { background: var(--saffron); border-color: var(--saffron); color: #fff; font-weight: 600; }
+.foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; color: var(--muted); font-size: 11px; gap: 10px; }
+.tryit { margin-top: 6px; height: 54px; border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; color: var(--muted); font-size: 12px; }
+
+/* W1 notebook */
+.w1 .body { position: relative; padding-left: 52px;
+  background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 29px, var(--ruled) 29px, var(--ruled) 30px); background-position: 0 6px; }
+.w1 .body::before { content: ""; position: absolute; left: 38px; top: 0; bottom: 0; width: 1.5px; background: var(--margin); opacity: .8; }
+.w1 .num { position: absolute; left: 14px; width: 18px; text-align: right; color: var(--margin); font-weight: 600; }
+.w1 .row { position: relative; height: 30px; padding: 0; }
+.w1 .mark { font-size: 30px; line-height: 1.1; color: var(--ink); font-weight: 600; }
+.w1 .sub { color: var(--muted); margin: 0 0 8px; }
+
+/* W2 hero band */
+.w2 .band { background: #1F3A93; color: #fff; padding: 20px; display: flex; align-items: center; gap: 14px; }
+.w2 .band .mark { font-size: 34px; line-height: 1; font-weight: 600; }
+.w2 .band small { display: block; opacity: .8; font-size: 12px; }
+.w2 .row + .row { border-top: 1px solid var(--line); }
+
+/* W3 wizard */
+.w3 .body { text-align: center; padding: 26px 24px 18px; min-height: 270px; display: flex; flex-direction: column; }
+.w3 .big { width: 64px; height: 64px; margin: 4px auto 12px; border-radius: 16px; display: grid; place-items: center;
+  background: rgba(232,89,12,.12); color: var(--saffron); font-size: 30px; }
+.w3 h4 { margin: 0 0 6px; font-size: 18px; }
+.w3 p { margin: 0 auto 14px; color: var(--muted); max-width: 30ch; }
+.w3 .steps { display: flex; gap: 6px; justify-content: center; margin-top: auto; padding-top: 14px; }
+.w3 .steps i { width: 6px; height: 6px; border-radius: 3px; background: var(--line); transition: width .2s; }
+.w3 .steps i.on { width: 18px; background: var(--saffron); }
+.w3 .nav { display: flex; justify-content: space-between; margin-top: 12px; }
+
+footer { max-width: 1180px; margin: 0 auto; padding: 8px 16px 40px; color: var(--muted); font-size: 13px; }
+@media (prefers-reduced-motion: reduce) { .dots i, .ring { animation: none; } }
+button:focus-visible { outline: 2px solid var(--saffron); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<header class="page">
+  <div>
+    <h1>KehDo — pick one of each</h1>
+    <p>Reply like “L2, P1, W3”. Mix-and-match is fine.</p>
+  </div>
+  <button class="toggle" id="theme">Switch to light</button>
+</header>
+
+<section>
+  <h2>Logo</h2>
+  <p>Shown at full size and at menu-bar / Dock sizes.</p>
+  <div class="grid">
+    <div class="opt">
+      <h3><b>L1</b>Ink क</h3>
+      <p class="why">The first letter of कह दो in white on notebook-ink blue, with a small saffron sound wave. Says “Hindi voice” at a glance.</p>
+      <div class="stage"><svg id="L1" width="120" height="120" viewBox="0 0 120 120"></svg>
+        <div class="small"><div><svg class="L1s" width="32" height="32" viewBox="0 0 120 120"></svg><div class="cap">32</div></div>
+        <div><svg class="L1s" width="16" height="16" viewBox="0 0 120 120"></svg><div class="cap">16</div></div></div></div>
+    </div>
+    <div class="opt">
+      <h3><b>L2</b>Speaking K</h3>
+      <p class="why">A “K” drawn only with sound bars: one tall stem, arms made of shrinking bars. Reads as a letter and as a waveform.</p>
+      <div class="stage"><svg id="L2" width="120" height="120" viewBox="0 0 120 120"></svg>
+        <div class="small"><div><svg class="L2s" width="32" height="32" viewBox="0 0 120 120"></svg><div class="cap">32</div></div>
+        <div><svg class="L2s" width="16" height="16" viewBox="0 0 120 120"></svg><div class="cap">16</div></div></div></div>
+    </div>
+    <div class="opt">
+      <h3><b>L3</b>Nib wave</h3>
+      <p class="why">A saffron pen nib whose ink line comes out as a sound wave — speech turning into writing.</p>
+      <div class="stage"><svg id="L3" width="120" height="120" viewBox="0 0 120 120"></svg>
+        <div class="small"><div><svg class="L3s" width="32" height="32" viewBox="0 0 120 120"></svg><div class="cap">32</div></div>
+        <div><svg class="L3s" width="16" height="16" viewBox="0 0 120 120"></svg><div class="cap">16</div></div></div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Pill</h2>
+  <p>Each one loops through what you see every day: listening → thinking → pasted.</p>
+  <div class="grid">
+    <div class="opt">
+      <h3><b>P1</b>One shape that morphs</h3>
+      <p class="why">Only the bars change: they move with your voice, shrink into three bouncing dots while thinking, then become a tick. No mixed icons.</p>
+      <div class="stage dark"><div class="pill p1" data-pill="1">
+        <span class="bars"></span><span class="dots hide"><i></i><i></i><i></i></span><span class="check hide">✓</span>
+        <span class="label">Listening</span></div></div>
+    </div>
+    <div class="opt">
+      <h3><b>P2</b>Ink on paper</h3>
+      <p class="why">A light pill like a strip of notebook paper, ink-blue bars and text, a saffron dot only while recording.</p>
+      <div class="stage dark"><div class="pill p2" data-pill="2">
+        <span class="dot"></span><span class="bars"></span><span class="ring hide"></span><span class="check hide">✓</span>
+        <span class="label">Listening</span></div></div>
+    </div>
+    <div class="opt">
+      <h3><b>P3</b>Quiet orb</h3>
+      <p class="why">Just a small circle with bars while you talk — no words. It only widens to say “Pasted”, or to show a problem.</p>
+      <div class="stage dark"><div class="pill p3" data-pill="3">
+        <span class="bars"></span><span class="dots hide"><i></i><i></i><i></i></span><span class="check hide">✓</span>
+        <span class="label hide">Pasted</span></div></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <h2>Welcome window</h2>
+  <p>Same four steps in each; the first unfinished step is the only orange button.</p>
+  <div class="grid">
+    <div class="opt">
+      <h3><b>W1</b>Copy notebook</h3>
+      <p class="why">Ruled lines and a red margin; the step numbers sit in the margin like a school notebook.</p>
+      <div class="mac w1"><div class="bar"><i></i><i></i><i></i></div><div class="body">
+        <div class="mark deva">कह दो</div>
+        <p class="sub">Speak Hinglish, get clean text in any app.</p>
+        <div class="row"><span class="num">1</span><span class="grow">Groq key saved</span><span class="tick">✓</span></div>
+        <div class="row"><span class="num">2</span><span class="grow">Microphone</span><span class="tick">✓</span></div>
+        <div class="row"><span class="num">3</span><span class="grow">Keyboard access</span><button class="btn go">Allow</button></div>
+        <div class="row"><span class="num">4</span><span class="grow">Hold right Alt and say hello</span></div>
+        <div class="foot"><span>Audio goes to Groq only while you hold the key.</span><button class="btn">Done</button></div>
+      </div></div>
+    </div>
+    <div class="opt">
+      <h3><b>W2</b>Ink band</h3>
+      <p class="why">A deep-blue top band carries the big कह दो wordmark; the steps below are a plain checklist with hairlines.</p>
+      <div class="mac w2"><div class="bar"><i></i><i></i><i></i></div>
+        <div class="band"><svg class="L-band" width="44" height="44" viewBox="0 0 120 120"></svg>
+          <div><div class="mark deva">कह दो</div><small>KehDo · just say it</small></div></div>
+        <div class="body">
+          <div class="row"><span class="tick">✓</span><span class="grow">Groq key saved</span></div>
+          <div class="row"><span class="tick">✓</span><span class="grow">Microphone</span></div>
+          <div class="row"><span class="todo"></span><span class="grow">Keyboard access</span><button class="btn go">Allow</button></div>
+          <div class="row"><span class="todo" style="border-color:var(--line)"></span><span class="grow">Try it</span></div>
+          <div class="tryit">Click here, hold right Alt and say hello…</div>
+          <div class="foot"><span>Audio goes to Groq only while you hold the key.</span><button class="btn">Done</button></div>
+        </div></div>
+    </div>
+    <div class="opt">
+      <h3><b>W3</b>One step at a time</h3>
+      <p class="why">A short wizard: one big icon, one sentence, one button per screen. Click Next/Back to try it.</p>
+      <div class="mac w3"><div class="bar"><i></i><i></i><i></i></div><div class="body">
+        <div class="big" id="w3icon">🔑</div>
+        <h4 id="w3title"></h4><p id="w3text"></p>
+        <div><button class="btn go" id="w3act"></button></div>
+        <div class="steps" id="w3steps"><i></i><i></i><i></i><i></i></div>
+        <div class="nav"><button class="btn" id="w3back">Back</button><button class="btn" id="w3next">Next</button></div>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<footer>Fonts here are the ones already on your Mac (Kohinoor Devanagari for कह दो), so the real app can use them without downloading anything.</footer>
+
+<script>
+// ---- theme ----
+const root = document.documentElement, themeBtn = document.getElementById('theme');
+root.dataset.theme = 'dark';
+themeBtn.addEventListener('click', () => {
+  root.dataset.theme = root.dataset.theme === 'dark' ? 'light' : 'dark';
+  themeBtn.textContent = root.dataset.theme === 'dark' ? 'Switch to light' : 'Switch to dark';
+});
+
+// ---- logos ----
+const SAF = '#E8590C', INK = '#1F3A93';
+const squircle = fill => `<defs><linearGradient id="g${fill.slice(1)}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${fill}"/><stop offset="1" stop-color="${fill}" stop-opacity=".86"/></linearGradient></defs>
+  <rect x="6" y="6" width="108" height="108" rx="26" fill="url(#g${fill.slice(1)})"/>`;
+const logos = {
+  L1: squircle(INK) + `<text x="56" y="80" text-anchor="middle" font-family="Kohinoor Devanagari, Devanagari Sangam MN, sans-serif" font-weight="700" font-size="66" fill="#fff">क</text>
+      <g fill="${SAF}"><rect x="82" y="80" width="5" height="14" rx="2.5"/><rect x="90" y="74" width="5" height="26" rx="2.5"/><rect x="98" y="82" width="5" height="10" rx="2.5"/></g>`,
+  L2: squircle(SAF) + `<g fill="#fff"><rect x="26" y="28" width="12" height="64" rx="6"/>
+      <rect x="51" y="54" width="9" height="12" rx="4.5"/><rect x="63" y="45" width="9" height="30" rx="4.5"/><rect x="75" y="36" width="9" height="48" rx="4.5"/><rect x="87" y="28" width="9" height="64" rx="4.5"/></g>`,
+  L3: squircle('#24262B') + `<path d="M60 22 L80 58 L60 74 L40 58 Z" fill="${SAF}"/><circle cx="60" cy="54" r="5" fill="#24262B"/>
+      <path d="M60 58 V74" stroke="#24262B" stroke-width="3"/>
+      <path d="M60 78 q-8 8 -16 4 t-16 4" fill="none" stroke="${SAF}" stroke-width="0"/>
+      <path d="M26 92 h10 l4 -8 l5 16 l5 -22 l5 26 l5 -16 l4 8 h30" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`
+};
+for (const k of ['L1', 'L2', 'L3']) {
+  document.getElementById(k).innerHTML = logos[k];
+  document.querySelectorAll('.' + k + 's').forEach(s => s.innerHTML = logos[k]);
+}
+document.querySelectorAll('.L-band').forEach(s => s.innerHTML = logos.L1);
+
+// ---- pills: fake voice levels, cycle states ----
+const pills = [...document.querySelectorAll('[data-pill]')];
+pills.forEach(p => { const b = p.querySelector('.bars'); for (let i = 0; i < 9; i++) b.appendChild(document.createElement('i')); });
+let t = 0;
+const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+function level(i, time) { return Math.max(0, Math.sin(time / 140 + i * .9) * .5 + .5) * (0.4 + 0.6 * Math.abs(Math.sin(time / 600))); }
+function setState(p, state) {
+  const q = s => p.querySelector(s);
+  const bars = q('.bars'), dots = q('.dots'), ring = q('.ring'), check = q('.check'), label = q('.label'), dot = q('.dot');
+  const kind = p.dataset.pill;
+  bars.classList.toggle('hide', state !== 'listen');
+  if (dots) dots.classList.toggle('hide', state !== 'think');
+  if (ring) ring.classList.toggle('hide', state !== 'think');
+  check.classList.toggle('hide', state !== 'done');
+  if (dot) dot.classList.toggle('hide', state !== 'listen');
+  if (kind === '3') {
+    p.classList.toggle('wide', state === 'done');
+    label.classList.toggle('hide', state !== 'done');
+  } else {
+    label.textContent = state === 'listen' ? 'Listening' : state === 'think' ? 'Thinking…' : 'Pasted';
+  }
+}
+const cycle = [['listen', 2600], ['think', 1100], ['done', 1200]];
+let ci = 0;
+function nextState() { pills.forEach(p => setState(p, cycle[ci][0])); setTimeout(() => { ci = (ci + 1) % cycle.length; nextState(); }, cycle[ci][1]); }
+nextState();
+function animate(time) {
+  pills.forEach(p => p.querySelectorAll('.bars i').forEach((b, i) => { b.style.height = (4 + (reduce ? .4 : level(i, time)) * 20) + 'px'; }));
+  requestAnimationFrame(animate);
+}
+requestAnimationFrame(animate);
+
+// ---- W3 wizard ----
+const steps = [
+  { icon: '🔑', title: 'Add your Groq key', text: 'Free at console.groq.com. Stored in your Mac’s Keychain.', act: 'Paste key' },
+  { icon: '🎙', title: 'Allow the microphone', text: 'KehDo listens only while you hold the key.', act: 'Allow microphone' },
+  { icon: '⌨', title: 'Allow keyboard access', text: 'So KehDo can hear right Alt and paste for you.', act: 'Open settings' },
+  { icon: '✓', title: 'Say something', text: 'Hold right Alt, say “kal milte hain”, and let go.', act: 'Finish' }
+];
+let si = 0;
+const el = id => document.getElementById(id);
+function renderW3() {
+  const s = steps[si];
+  el('w3icon').textContent = s.icon; el('w3title').textContent = s.title; el('w3text').textContent = s.text; el('w3act').textContent = s.act;
+  [...el('w3steps').children].forEach((d, i) => d.classList.toggle('on', i === si));
+  el('w3back').disabled = si === 0; el('w3next').textContent = si === steps.length - 1 ? 'Start over' : 'Next';
+}
+el('w3next').addEventListener('click', () => { si = si === steps.length - 1 ? 0 : si + 1; renderW3(); });
+el('w3back').addEventListener('click', () => { if (si > 0) { si--; renderW3(); } });
+el('w3act').addEventListener('click', () => { si = Math.min(si + 1, steps.length - 1); renderW3(); });
+renderW3();
+</script>
+</body>
+</html>

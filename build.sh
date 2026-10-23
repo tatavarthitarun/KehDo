@@ -13,6 +13,16 @@ swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
   -o "$APP/Contents/MacOS/$APP_NAME" Sources/*.swift
 cp Info.plist "$APP/Contents/Info.plist"
 
+# App icon: drawn by tools/makeicon.swift, then sized into an .icns.
+ICONSET=build/AppIcon.iconset
+rm -rf "$ICONSET" && mkdir -p "$ICONSET"
+swift tools/makeicon.swift build/icon-1024.png
+for s in 16 32 128 256 512; do
+  sips -z $s $s build/icon-1024.png --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+  sips -z $((s * 2)) $((s * 2)) build/icon-1024.png --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+done
+iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+
 # A stable signing identity keeps macOS permissions across rebuilds; ad-hoc signing
 # changes the code hash every build, so Accessibility would have to be re-granted.
 IDENTITY="${KEHDO_SIGN_IDENTITY:-KehDo Dev}"

@@ -11,9 +11,13 @@ final class Recorder {
     private(set) var peakRMS = 0.0
     private var samples: [Int16] = []
     private let lock = NSLock()
+    private var smoothedLevel = 0.0
+
+    /// Current mic level, 0...1, smoothed (fast attack, slow decay). Safe to read from any thread.
+    var level: Double { lock.lock(); defer { lock.unlock() }; return smoothedLevel }
 
     func start() throws {
-        lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
+        lock.lock(); samples.removeAll(keepingCapacity: true); smoothedLevel = 0; lock.unlock()
         if engine.isRunning { engine.stop() }
         engine = AVAudioEngine()
         let input = engine.inputNode
@@ -36,7 +40,14 @@ final class Recorder {
             }
             guard let ch = out.int16ChannelData else { return }
             let chunk = UnsafeBufferPointer(start: ch[0], count: Int(out.frameLength))
-            self.lock.lock(); self.samples.append(contentsOf: chunk); self.lock.unlock()
+            var sum = 0.0
+            for v in chunk { let d = Double(v); sum += d * d }
+            let rms = chunk.isEmpty ? 0 : (sum / Double(chunk.count)).squareRoot()
+            let target = min(1, rms / 4000)
+            self.lock.lock()
+            self.samples.append(contentsOf: chunk)
+            self.smoothedLevel += (target - self.smoothedLevel) * (target > self.smoothedLevel ? 0.6 : 0.25)
+            self.lock.unlock()
         }
         engine.prepare()
         try engine.start()
