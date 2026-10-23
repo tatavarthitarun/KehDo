@@ -1,5 +1,6 @@
 import Cocoa
 import AVFoundation
+import ServiceManagement
 
 /// Small floating pill at the bottom of the screen: shows the user we heard them.
 final class Pill {
@@ -61,6 +62,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotkey.onStop = { [weak self] mode in self?.finish(mode) }
         hotkey.onCancel = { [weak self] in self?.cancel() }
         startHotkey()
+        if !UserDefaults.standard.bool(forKey: "loginItemSet") {
+            try? SMAppService.mainApp.register()
+            UserDefaults.standard.set(true, forKey: "loginItemSet")
+            buildMenu()
+        }
         if Keychain.get() == nil { DispatchQueue.main.async { self.askForKey() } }
     }
 
@@ -87,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             recordingSince = Date()
             groq.warm()
             setIcon(recording: true)
-            pill.show(mode == .paste ? "● Listening" : "● Note for LifeOS")
+            pill.show(EvalClips.on ? "● Eval clip \(EvalClips.next)" : mode == .paste ? "● Listening" : "● Note for LifeOS")
         } catch {
             fail("Mic error: \(error.localizedDescription)")
         }
@@ -125,13 +131,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     do {
                         text = try await groq.cleanup(raw)
                         log["cleanup_ms"] = ms(since: t1)
-                        log["cleanup_model"] = groq.cleanupModel
+                        log["cleanup_model"] = groq.lastCleanupModel
                     } catch {
                         // Fallback: raw transcript is better than nothing.
                         log["cleanup_error"] = String(error.localizedDescription.prefix(160))
                     }
                 }
                 log["out_chars"] = text.count
+                if EvalClips.on { EvalClips.save(wav: clip.wav, raw: raw, cleaned: text) }
                 if groq.retries > 0 { log["retries"] = groq.retries; log["retry_reason"] = groq.lastRetryReason }
                 groq.retries = 0; groq.lastRetryReason = nil
                 let final = text
@@ -194,7 +201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func buildMenu() {
         let m = NSMenu()
-        let hint = NSMenuItem(title: "Hold right ⌥ to dictate · right ⌘ for a note", action: nil, keyEquivalent: "")
+        let hint = NSMenuItem(title: "Hold right Alt/⌥ to dictate · right Ctrl for a note", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         m.addItem(hint)
         if !AXIsProcessTrusted() {
@@ -207,6 +214,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clean.state = cleanupOn ? .on : .off
         clean.target = self
         m.addItem(clean)
+        let login = NSMenuItem(title: "Open at login", action: #selector(toggleLogin), keyEquivalent: "")
+        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
+        login.target = self
+        m.addItem(login)
+        let eval = NSMenuItem(title: "Record evaluation clips", action: #selector(toggleEval), keyEquivalent: "")
+        eval.state = EvalClips.on ? .on : .off
+        eval.target = self
+        m.addItem(eval)
         for (title, sel) in [("Set Groq API key…", #selector(askForKey)),
                              ("Open notes folder", #selector(openNotes)),
                              ("Open timings log", #selector(openTimings))] {
@@ -218,6 +233,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func toggleCleanup() { cleanupOn.toggle(); buildMenu() }
+
+    @objc private func toggleLogin() {
+        let svc = SMAppService.mainApp
+        do { if svc.status == .enabled { try svc.unregister() } else { try svc.register() } }
+        catch { fail("Could not change login item: \(error.localizedDescription)") }
+        buildMenu()
+    }
+
+    @objc private func toggleEval() { EvalClips.on.toggle(); buildMenu() }
 
     @objc private func openPrivacy() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)

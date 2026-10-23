@@ -100,3 +100,32 @@ enum Timings {
         else { try? line.write(to: file) }
     }
 }
+
+/// While on, every dictation also saves its audio and both transcripts for the harness.
+/// Clips are numbered in order so they line up with the lines of harness/script.txt.
+enum EvalClips {
+    static var on: Bool {
+        get { UserDefaults.standard.bool(forKey: "evalClips") }
+        set { UserDefaults.standard.set(newValue, forKey: "evalClips") }
+    }
+
+    static var folder: URL {
+        let custom = UserDefaults.standard.string(forKey: "evalFolder") ?? "~/Projects/KehDo/harness/clips"
+        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+    }
+
+    static var next: Int {
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return files.filter { $0.hasSuffix(".wav") }.count + 1
+    }
+
+    static func save(wav: Data, raw: String, cleaned: String) {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let id = String(format: "%03d", next)
+        try? wav.write(to: folder.appendingPathComponent("\(id).wav"))
+        let meta: [String: Any] = ["raw": raw, "cleaned": cleaned]
+        if let d = try? JSONSerialization.data(withJSONObject: meta, options: [.prettyPrinted]) {
+            try? d.write(to: folder.appendingPathComponent("\(id).app.json"))
+        }
+    }
+}

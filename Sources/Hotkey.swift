@@ -1,13 +1,13 @@
 import Cocoa
 
-/// Hold-to-talk on a bare modifier key (right Option, right Command).
+/// Hold-to-talk on a bare modifier key (right Option = Alt, right Control).
 /// A hold counts only if no other key is pressed while it is down, so normal
 /// shortcuts like Option-E or Cmd-C never start a recording.
 final class Hotkey {
     enum Mode { case paste, note }
 
     static let rightOption: Int64 = 61
-    static let rightCommand: Int64 = 54
+    static let rightControl: Int64 = 62
 
     var onStart: ((Mode) -> Void)?
     var onStop: ((Mode) -> Void)?
@@ -51,8 +51,8 @@ final class Hotkey {
         switch code {
         case Hotkey.rightOption:
             toggle(.paste, down: flags.contains(.maskAlternate))
-        case Hotkey.rightCommand:
-            toggle(.note, down: flags.contains(.maskCommand))
+        case Hotkey.rightControl:
+            toggle(.note, down: flags.contains(.maskControl))
         default:
             // Any other modifier joining in means this is a shortcut, not dictation.
             if active != nil { active = nil; onCancel?() }

@@ -17,13 +17,16 @@ final class Groq {
     static let base = URL(string: "https://api.groq.com/openai/v1/")!
 
     var apiKey: () -> String?
-    var sttModel = "whisper-large-v3-turbo"
+    /// Not the turbo model: on the KehDo harness turbo translated Hinglish into English
+    /// ("kya scene hai" -> "What is that?"); large-v3 keeps the words and writes Hindi in Devanagari,
+    /// which the cleanup step romanizes. Hinglish WER 0.58 -> 0.24 (2026-10-23 run).
+    var sttModel = "whisper-large-v3"
     var cleanupModel = "qwen/qwen3.8-27b"
     /// Qwen thinks before answering unless told not to; thinking adds latency and nothing to a cleanup.
     var cleanupReasoning = "none"
     /// Whisper continues the style of its prompt, so a romanized Hinglish line nudges it
     /// away from Devanagari. Also the place for names and jargon it should spell right.
-    var sttPrompt = "Okay so kal ki meeting 5 baje hai, theek hai? Let's ship the Android build."
+    var sttPrompt = "Okay so kal ki meeting 5 baje hai, theek hai? Gradle build, Kotlin, Compose, PR, pipeline, Groq, API."
 
     // One shared session keeps the TLS connection alive between dictations.
     private let session: URLSession = {
@@ -67,12 +70,26 @@ final class Groq {
         return text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    /// Used when the main cleanup model is rate-limited or over capacity (seen as HTTP 503 on the free tier).
+    var fallbackCleanup = (model: "openai/gpt-oss-20b", reasoning: "low")
+    private(set) var lastCleanupModel = ""
+
     func cleanup(_ transcript: String) async throws -> String {
+        do {
+            return try await cleanup(transcript, model: cleanupModel, reasoning: cleanupReasoning)
+        } catch let e as GroqError {
+            guard case .http(let code, _) = e, code == 429 || code >= 500 else { throw e }
+            return try await cleanup(transcript, model: fallbackCleanup.model, reasoning: fallbackCleanup.reasoning)
+        }
+    }
+
+    private func cleanup(_ transcript: String, model: String, reasoning: String) async throws -> String {
         guard let key = apiKey() else { throw GroqError.noKey }
+        lastCleanupModel = model
         let payload: [String: Any] = [
-            "model": cleanupModel,
+            "model": model,
             "temperature": 0,
-            "reasoning_effort": cleanupReasoning,
+            "reasoning_effort": reasoning,
             "messages": [
                 ["role": "system", "content": Prompts.cleanup],
                 ["role": "user", "content": "<transcript>\n\(transcript)\n</transcript>"],
@@ -128,7 +145,9 @@ enum Prompts {
     Rules:
     1. Remove filler words and false starts: um, uh, hmm, and "like", "you know", "matlab", "basically" when used as filler; repeated words.
     2. Fix spelling, grammar, capitalization and punctuation. Keep the speaker's own words, meaning and order. Do not paraphrase, add, summarize or translate.
-    3. Write every Hindi word in Roman script, the way people in India type on WhatsApp ("kal milte hain", "theek hai", "kya scene hai"). Never output Devanagari. Keep English words in English.
+    3. Write every Hindi word in Roman script, the way people in India type on WhatsApp ("kal milte hain", "theek hai", "kya scene hai"). \
+    Transliterate Devanagari word by word ("मुझे system design revise करना है" becomes "mujhe system design revise karna hai"). \
+    Never translate Hindi into English, never output Devanagari, and keep English words in English.
     4. If the speaker corrects themselves ("no wait, make it 5"), keep only the correction.
     5. Spoken formatting: "new line" becomes a line break, "new paragraph" a blank line, "comma", "full stop", "question mark" become the symbol. Write numbers as digits where natural.
     6. If they dictate a list ("first ..., second ..."), format it as a list.

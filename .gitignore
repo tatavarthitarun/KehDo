@@ -22,3 +22,6 @@ build/
 # voice clips stay local
 harness/clips/
 harness/results/*.wav
+
+harness/results/*/
+__pycache__/
