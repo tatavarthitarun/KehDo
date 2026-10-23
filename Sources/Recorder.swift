@@ -5,12 +5,17 @@ import AVFoundation
 final class Recorder {
     static let sampleRate = 16_000.0
 
-    private let engine = AVAudioEngine()
+    // A fresh engine per recording follows the current default mic. A long-lived engine keeps
+    // listening to the old device after AirPods connect or disconnect, and records silence.
+    private var engine = AVAudioEngine()
+    private(set) var peakRMS = 0.0
     private var samples: [Int16] = []
     private let lock = NSLock()
 
     func start() throws {
         lock.lock(); samples.removeAll(keepingCapacity: true); lock.unlock()
+        if engine.isRunning { engine.stop() }
+        engine = AVAudioEngine()
         let input = engine.inputNode
         let inFormat = input.outputFormat(forBus: 0)
         let outFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Recorder.sampleRate,
@@ -43,6 +48,7 @@ final class Recorder {
         engine.stop()
         lock.lock(); let all = samples; lock.unlock()
         let raw = Double(all.count) / Recorder.sampleRate
+        peakRMS = Recorder.peakRMS(all)
         guard let trimmed = Recorder.trimSilence(all) else { return nil }
         let secs = Double(trimmed.count) / Recorder.sampleRate
         return (Recorder.wav(trimmed), secs, raw)
@@ -65,6 +71,19 @@ final class Recorder {
         let a = max(0, first - padFrames) * frame
         let b = min(frames, last + 1 + padFrames) * frame
         return Array(s[a..<b])
+    }
+
+    static func peakRMS(_ s: [Int16]) -> Double {
+        let frame = Int(sampleRate * 0.02)
+        var peak = 0.0
+        var f = 0
+        while (f + 1) * frame <= s.count {
+            var sum = 0.0
+            for i in (f * frame)..<((f + 1) * frame) { let v = Double(s[i]); sum += v * v }
+            peak = max(peak, (sum / Double(frame)).squareRoot())
+            f += 1
+        }
+        return peak
     }
 
     static func wav(_ s: [Int16]) -> Data {

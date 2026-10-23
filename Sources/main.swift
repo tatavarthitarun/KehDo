@@ -111,7 +111,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard recordingSince != nil else { return }
         recordingSince = nil
         let released = Date()
-        guard let clip = recorder.stop() else { pill.hide(); return }
+        guard let clip = recorder.stop() else {
+            // Logged so a dead or wrong mic shows up as a pattern instead of failing silently.
+            Timings.log(["event": "no_speech", "peak_rms": Int(recorder.peakRMS), "mic": AVCaptureDevice.default(for: .audio)?.localizedName ?? "?"])
+            flash(recorder.peakRMS < 50 ? "No sound from mic" : "Didn't catch that")
+            return
+        }
         pill.show("Thinking…")
         let useCleanup = cleanupOn
 
