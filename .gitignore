@@ -1,0 +1,24 @@
+# secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.p12
+token.json
+credentials.json
+
+# LifeOS bridge and local agent state
+.lifeos
+.claude/settings.local.json
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# build output (trim to the project type)
+build/
+
+# voice clips stay local
+harness/clips/
+harness/results/*.wav

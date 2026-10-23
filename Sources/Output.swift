@@ -1,0 +1,102 @@
+import Cocoa
+import Security
+
+/// Puts text into the focused app: clipboard + synthetic Cmd-V, then restores the old clipboard.
+enum Paster {
+    static func paste(_ text: String) {
+        let pb = NSPasteboard.general
+        let saved: [NSPasteboardItem] = (pb.pasteboardItems ?? []).map { item in
+            let copy = NSPasteboardItem()
+            for t in item.types { if let d = item.data(forType: t) { copy.setData(d, forType: t) } }
+            return copy
+        }
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        let changeAfterOurs = pb.changeCount
+
+        let src = CGEventSource(stateID: .combinedSessionState)
+        let v: CGKeyCode = 9
+        let down = CGEvent(keyboardEventSource: src, virtualKey: v, keyDown: true)
+        let up = CGEvent(keyboardEventSource: src, virtualKey: v, keyDown: false)
+        down?.flags = .maskCommand
+        up?.flags = .maskCommand
+        down?.post(tap: .cghidEventTap)
+        up?.post(tap: .cghidEventTap)
+
+        // Give the target app time to read the clipboard before we put the old contents back.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            guard pb.changeCount == changeAfterOurs else { return } // user copied something meanwhile
+            pb.clearContents()
+            if !saved.isEmpty { pb.writeObjects(saved) }
+        }
+    }
+}
+
+/// Appends a cleaned note to today's file in the notes folder (LifeOS inbox by default).
+enum NoteWriter {
+    static var folder: URL {
+        if let custom = UserDefaults.standard.string(forKey: "notesFolder") {
+            return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+        }
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let lifeos = home.appendingPathComponent("LifeOS/00_Inbox")
+        if FileManager.default.fileExists(atPath: lifeos.path) { return lifeos.appendingPathComponent("voice") }
+        return home.appendingPathComponent("Documents/KehDo Notes")
+    }
+
+    @discardableResult
+    static func append(_ text: String, date: Date = Date()) throws -> URL {
+        let fm = FileManager.default
+        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        let day = DateFormatter(); day.dateFormat = "yyyy-MM-dd"
+        let time = DateFormatter(); time.dateFormat = "HH:mm"
+        let file = folder.appendingPathComponent("\(day.string(from: date)).md")
+        var entry = "\n### \(time.string(from: date))\n\n\(text)\n"
+        if !fm.fileExists(atPath: file.path) { entry = "# Voice notes — \(day.string(from: date))\n" + entry }
+        let h = try? FileHandle(forWritingTo: file)
+        if let h { h.seekToEndOfFile(); h.write(entry.data(using: .utf8)!); h.closeFile() }
+        else { try entry.write(to: file, atomically: true, encoding: .utf8) }
+        return file
+    }
+}
+
+enum Keychain {
+    static let service = "com.tatavarthitarun.KehDo", account = "groq-api-key"
+    private static var cached: String?
+
+    static func get() -> String? {
+        if let cached { return cached }
+        let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                kSecAttrAccount as String: account, kSecReturnData as String: true]
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        cached = String(decoding: d, as: UTF8.self)
+        return cached
+    }
+
+    static func set(_ key: String) {
+        let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
+                                   kSecAttrAccount as String: account]
+        SecItemDelete(base as CFDictionary)
+        var add = base; add[kSecValueData as String] = Data(key.utf8)
+        SecItemAdd(add as CFDictionary, nil)
+        cached = key
+    }
+}
+
+/// One JSON line per dictation: how long each stage took. No text is logged, only lengths.
+enum Timings {
+    static let file: URL = {
+        let dir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/KehDo")
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("timings.jsonl")
+    }()
+
+    static func log(_ fields: [String: Any]) {
+        var f = fields; f["at"] = ISO8601DateFormatter().string(from: Date())
+        guard var line = try? JSONSerialization.data(withJSONObject: f, options: [.sortedKeys]) else { return }
+        line.append(0x0A)
+        if let h = try? FileHandle(forWritingTo: file) { h.seekToEndOfFile(); h.write(line); h.closeFile() }
+        else { try? line.write(to: file) }
+    }
+}
