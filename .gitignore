@@ -25,3 +25,5 @@ harness/results/*.wav
 
 harness/results/*/
 __pycache__/
+harness/results/judge-cache.json
+harness/natural_draft.tsv

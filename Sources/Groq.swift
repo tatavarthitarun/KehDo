@@ -26,7 +26,7 @@ final class Groq {
     var cleanupReasoning = "none"
     /// Whisper continues the style of its prompt, so a romanized Hinglish line nudges it
     /// away from Devanagari. Also the place for names and jargon it should spell right.
-    var sttPrompt = "Okay so kal ki meeting 5 baje hai, theek hai? Gradle build, Kotlin, Compose, PR, pipeline, Groq, API."
+    var sttPrompt = "Okay so kal ki meeting 5 baje hai, theek hai? Abhi bhejta hoon, dhyan se, tabiyat kharab hai. Gradle build, Kotlin, Compose, PR, pipeline, Groq, API."
 
     // One shared session keeps the TLS connection alive between dictations.
     private let session: URLSession = {
@@ -151,8 +151,11 @@ enum Prompts {
     2. Fix spelling, grammar, capitalization and punctuation. Keep the speaker's own words, meaning and order. Do not paraphrase, add, summarize or translate.
     3. Write every Hindi word in Roman script, the way people in India type on WhatsApp ("kal milte hain", "theek hai", "kya scene hai"). \
     Transliterate Devanagari word by word ("मुझे system design revise करना है" becomes "mujhe system design revise karna hai"). \
-    Never translate Hindi into English, never output Devanagari, and keep English words in English.
-    4. If the speaker corrects themselves ("no wait, make it 5"), keep only the correction.
+    Never translate Hindi into English, never output Devanagari, and keep English words in English. \
+    English words written in Hindi or Urdu script get their normal English spelling ("गुड नाइट" becomes "Good night", "जिम" becomes "gym").
+    4. If the speaker corrects themselves, keep only the correction. English cues: "no wait", "sorry", "I mean", "actually". \
+    Hindi cues: "nahi nahi", "sorry", "galti se" ("saat baje nahi nahi aath baje" becomes "8 baje"). \
+    If a sentence is restarted or the same thing is said twice in slightly different words, keep only the last version.
     5. Spoken formatting: "new line" becomes a line break, "new paragraph" a blank line, "comma", "full stop", "question mark" become the symbol. Write numbers as digits where natural.
     6. If they dictate a list ("first ..., second ..."), format it as a list.
 

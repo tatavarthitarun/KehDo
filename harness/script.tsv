@@ -29,3 +29,15 @@ id	category	say (read this aloud, including the ums)	expected (what KehDo should
 028	hinglish	Thoda dhyan se, prod database pe migration mat chalana.	Thoda dhyan se, prod database pe migration mat chalana.
 029	hinglish	Hum Groq use kar rahe hain kyunki woh free hai aur bahut fast hai.	Hum Groq use kar rahe hain kyunki woh free hai aur bahut fast hai.
 030	hinglish	Ek kaam karo, new line, kal ka plan bhejo, new line, aur meeting ka time confirm karo.	Ek kaam karo,\nkal ka plan bhejo,\naur meeting ka time confirm karo.
+031	natural	Yaar sun, Friday wali release, uh, Monday pe shift ho gayi hai. Ek flaky test baar baar fail ho raha tha. Matlab, sorry, do tests the.	Yaar sun, Friday wali release Monday pe shift ho gayi hai. Do flaky tests baar baar fail ho rahe the.
+032	natural	So um, I prefer StateFlow over LiveData because, uh, it always has a value and it works nicely with coroutines.	I prefer StateFlow over LiveData because it always has a value and it works nicely with coroutines.
+033	natural	Arre bata na, aaj dinner kahan karein? Mujhe toh kuch bhi chalega, bas, um, bahut door nahi hona chahiye.	Arre bata na, aaj dinner kahan karein? Mujhe toh kuch bhi chalega, bas bahut door nahi hona chahiye.
+034	natural	The Compose list jumps when you scroll past item twenty, no wait, item thirty, and it only happens on slow phones.	The Compose list jumps when you scroll past item 30, and it only happens on slow phones.
+035	natural	Bhaiya, gate number do pe aa jaiye, uh, petrol pump ke saamne. Main wahin khada hoon.	Bhaiya, gate number 2 pe aa jaiye, petrol pump ke saamne. Main wahin khada hoon.
+036	natural	Can we rename this function to load user profile, and um, please add a unit test for the empty case.	Can we rename this function to loadUserProfile, and please add a unit test for the empty case.
+037	natural	Kal ke teen kaam hain. Pehla, login bug fix karna. Doosra, um, PR review. Aur teesra, release notes likhna.	Kal ke 3 kaam hain:\n1. Login bug fix karna\n2. PR review\n3. Release notes likhna
+038	natural	Office ka Wi-Fi down hai yaar, toh main, uh, neeche wale cafe se kaam kar raha hoon. Calls pe available hoon.	Office ka Wi-Fi down hai yaar, toh main neeche wale cafe se kaam kar raha hoon. Calls pe available hoon.
+039	natural	A ViewModel keeps your, um, a ViewModel holds the screen state so it survives when the phone rotates.	A ViewModel holds the screen state so it survives when the phone rotates.
+040	natural	Build ka kya status hai? Uh, mujhe quarter to six tak chahiye, client ko demo dena hai.	Build ka kya status hai? Mujhe 5:45 tak chahiye, client ko demo dena hai.
+041	natural	Kal ek movie dekhi, matlab, story thodi slow thi, but acting bahut acchi thi. Ending ne toh hila diya.	Kal ek movie dekhi, story thodi slow thi, but acting bahut acchi thi. Ending ne toh hila diya.
+042	natural	Yesterday I fixed the crash in checkout. Today, um, I'm working on the search screen. No blockers.	Yesterday I fixed the crash in checkout. Today I'm working on the search screen. No blockers.
