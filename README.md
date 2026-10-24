@@ -102,16 +102,28 @@ This compiles with `swiftc`, signs the app, copies it to `/Applications` and lau
 
 ## Run the evals on your own voice
 
+You can test KehDo on your own voice in three steps.
+
+**1. Turn on clip recording.** In the KehDo menu, choose **Record evaluation clips**.
+- The first time, KehDo explains what it saves and asks you to **Choose Folder…**. Pick or create any folder, for example `~/Documents/KehDo clips`.
+- After that, the same menu item asks **Turn On** (same folder) or **Choose Folder…** (a different one). Choosing it again while it is on turns it off straight away.
+- While it is on, the listening pill shows `Eval clip 7` so you know which line you are on.
+
+**2. Record.** For each line of [`harness/script.tsv`](harness/script.tsv), hold right Option and read the `say` column aloud exactly as written, ums included. Each dictation saves `001.wav`, `002.wav`, … in order, plus `001.app.json` with what KehDo heard and pasted. If you misread a line, rename that clip (for example `021.misread.wav`) so it is skipped, and keep going. Turn the menu item off when you are done.
+
+**3. Run the gate** against your folder:
+
 ```
-python3 harness/run.py --gate
+python3 harness/run.py --gate --clips ~/Documents/"KehDo clips"
 ```
 
-Record clips of yourself with **Record evaluation clips** in the menu, following `harness/script-reading.md`. Clips stay on your machine and are not part of the repo. See [`harness/README.md`](harness/README.md) for all options. The LLM judge uses the Claude Code CLI; without it you can still run the rule and WER checks.
+Without `--clips` the harness reads `harness/clips/`. It prints PASS/FAIL per check, writes `report.html` under `harness/results/`, and exits with code 1 if any check fails. See [`harness/README.md`](harness/README.md) for all options. The LLM judge uses the Claude Code CLI; without it you can still run the rule and WER checks with `python3 harness/run.py --configs prod --clips <folder>`.
 
 ## Privacy
 
 - Audio is sent to Groq for transcription while you hold the key, and the transcript is sent to Groq for cleanup. See Groq's own policy for how they handle it.
 - KehDo stores no audio and no text. The only thing it writes is a timing log with lengths and milliseconds, never words.
+- The one exception is **Record evaluation clips**, which is off by default. When you turn it on, it saves audio and transcripts to the folder you chose, and only there, until you turn it off.
 - Your API key lives in the Keychain, not in files.
 - Note mode writes only to the folder you choose.
 

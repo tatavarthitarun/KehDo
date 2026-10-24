@@ -334,6 +334,7 @@ def main():
     ap.add_argument("--gate", action="store_true", help="prod on clips + cleanup cases + judge, PASS/FAIL, exit 1 on FAIL")
     ap.add_argument("--chart", metavar="PATH", help="write a standalone SVG of the latest prod run")
     ap.add_argument("--draft-expected", action="store_true", help="propose expected text for natural rows")
+    ap.add_argument("--clips", metavar="DIR", help="folder with the recorded clips (default harness/clips)")
     ap.add_argument("--accept-drafts", action="store_true", help="copy reviewed natural_draft.tsv into script.tsv")
     args = ap.parse_args()
     if args.gate:
@@ -347,7 +348,7 @@ def main():
         return
 
     rows = load_script()
-    clips = HERE / "clips"
+    clips = Path(args.clips).expanduser() if args.clips else HERE / "clips"
     ready = [r for r in rows if r["expected"].strip() != "TODO"]  # TODO rows (natural, unreviewed) are skipped
     present = ready if args.dry_run else [r for r in ready if (clips / f"{r['id']}.wav").exists()]
     missing = len(ready) - len(present)

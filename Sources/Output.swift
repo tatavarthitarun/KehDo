@@ -105,21 +105,27 @@ enum Timings {
 /// Clips are numbered in order so they line up with the lines of harness/script.txt.
 enum EvalClips {
     static var on: Bool {
-        get { UserDefaults.standard.bool(forKey: "evalClips") }
+        get { UserDefaults.standard.bool(forKey: "evalClips") && folder != nil }
         set { UserDefaults.standard.set(newValue, forKey: "evalClips") }
     }
 
-    static var folder: URL {
-        let custom = UserDefaults.standard.string(forKey: "evalFolder") ?? "~/Projects/KehDo/harness/clips"
-        return URL(fileURLWithPath: (custom as NSString).expandingTildeInPath)
+    /// Chosen by the user the first time clips are turned on; there is no default folder.
+    static var folder: URL? {
+        get {
+            guard let p = UserDefaults.standard.string(forKey: "evalFolder"), !p.isEmpty else { return nil }
+            return URL(fileURLWithPath: (p as NSString).expandingTildeInPath)
+        }
+        set { UserDefaults.standard.set(newValue?.path, forKey: "evalFolder") }
     }
 
     static var next: Int {
+        guard let folder else { return 1 }
         let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return files.filter { $0.hasSuffix(".wav") }.count + 1
     }
 
     static func save(wav: Data, raw: String, cleaned: String) {
+        guard let folder else { return }
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let id = String(format: "%03d", next)
         try? wav.write(to: folder.appendingPathComponent("\(id).wav"))

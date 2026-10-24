@@ -485,7 +485,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func toggleCleanup() { Settings.cleanup.toggle(); buildMenu() }
 
-    @objc private func toggleEval() { EvalClips.on.toggle(); buildMenu() }
+    /// Turning clips on always explains what gets saved and where; the folder is the user's choice.
+    @objc private func toggleEval() {
+        defer { buildMenu() }
+        if EvalClips.on { EvalClips.on = false; return }
+        let a = NSAlert()
+        a.messageText = "Record evaluation clips?"
+        var info = "This is for testing KehDo's accuracy with the harness in the KehDo repo. " +
+            "While it is on, every dictation also saves its audio and both transcripts (raw and cleaned) " +
+            "as numbered files in a folder on this Mac. Turn it off when you are done."
+        if let f = EvalClips.folder { info += "\n\nFolder: \(f.path)" }
+        a.informativeText = info
+        if EvalClips.folder != nil { a.addButton(withTitle: "Turn On") }
+        a.addButton(withTitle: "Choose Folder…")
+        a.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        let i = a.runModal().rawValue - NSApplication.ModalResponse.alertFirstButtonReturn.rawValue
+        switch a.buttons[i].title {
+        case "Turn On":
+            EvalClips.on = true
+        case "Choose Folder…":
+            let p = NSOpenPanel()
+            p.canChooseDirectories = true
+            p.canChooseFiles = false
+            p.canCreateDirectories = true
+            p.directoryURL = EvalClips.folder
+            p.prompt = "Use This Folder"
+            p.message = "Choose where evaluation clips are saved."
+            guard p.runModal() == .OK, let url = p.url else { return }
+            EvalClips.folder = url
+            EvalClips.on = true
+        default:
+            return
+        }
+    }
 
     @objc private func openPrivacy() {
         NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
