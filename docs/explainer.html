@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KehDo explained</title>
+<style>
+:root{--bg:#fbfaf7;--fg:#1d2433;--mut:#5f6878;--card:#fff;--line:#e3e0d8;--acc:#e8590c;--ink:#1f3a93;--ok:#1a7f37;--bad:#cf222e;--soft:#f2efe8}
+@media (prefers-color-scheme:dark){:root{--bg:#12151c;--fg:#e8ebf2;--mut:#9aa3b5;--card:#1a1f2a;--line:#2b3140;--acc:#ff8a4c;--ink:#7d9bff;--ok:#3fb950;--bad:#ff7b72;--soft:#222836}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif}
+main{max-width:780px;margin:0 auto;padding:24px 16px 56px}
+header{padding:32px 0 8px}
+h1{font-size:2.2rem;margin:0;color:var(--ink)}
+h2{margin:44px 0 8px;font-size:1.45rem}
+.sub{color:var(--mut);margin:4px 0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
+.tech{border-left:3px solid var(--ink);padding-left:12px;color:var(--mut);margin:10px 0}
+.tech b{color:var(--ink)}
+code{background:var(--soft);padding:1px 5px;border-radius:5px;font-size:.9em}
+button{font:inherit;cursor:pointer;color:var(--fg);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+button[aria-pressed=true],button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+.stages button{flex:1 1 110px}
+.bar{height:14px;background:var(--soft);border-radius:7px;overflow:hidden;margin:6px 0}
+.bar>i{display:block;height:100%;background:var(--acc);border-radius:7px;transition:width .3s}
+table{width:100%;border-collapse:collapse;font-size:.95rem}
+td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
+.pass{color:var(--ok);font-weight:600}.fail{color:var(--bad);font-weight:600}
+.cmp{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media (max-width:560px){.cmp{grid-template-columns:1fr}h1{font-size:1.8rem}}
+.cmp div{background:var(--soft);border-radius:8px;padding:10px;word-break:break-word}
+.cmp small{color:var(--mut);display:block}
+img{max-width:100%;height:auto;border-radius:10px}
+footer{margin-top:48px;text-align:center;color:var(--mut)}
+.hide{display:none}
+</style></head><body><main>
+<header><h1>क कह दो · KehDo</h1>
+<p class="sub">"keh do" is Hindi for "just say it". Hold a key, talk, let go, and clean text appears in any app.</p>
+<img src="img/welcome.png" alt="KehDo welcome window" width="420"></header>
+
+<h2>1. The problem</h2>
+<div class="card">Dictation tools like Wispr Flow are great, but they are subscriptions. Typing the same thing by voice should not need a monthly bill. And most tools are built for plain English, while many people speak Hinglish: Hindi words written in English letters, mixed with English, in one sentence.</div>
+<div class="tech"><b>Technical:</b> Groq's free tier offers Whisper speech-to-text and fast chat models. Two API calls per dictation are enough, so KehDo is a thin native client with no server of its own.</div>
+
+<h2>2. The pipeline</h2>
+<p class="sub">Click a stage.</p>
+<div class="row stages" id="stages"></div>
+<div class="card" id="stageInfo"></div>
+<div class="bar" aria-hidden="true"><i id="stageBar" style="width:0"></i></div>
+<p class="sub" id="stageShare"></p>
+
+<h2>3. The Hinglish problem</h2>
+<div class="card">Imagine a friend who hears you say "kya scene hai" and, trying to help, tells everyone "What is that?". Nice English, but you never said that. The fast <code>whisper-large-v3-turbo</code> model did exactly this: it translated Hinglish into English.</div>
+<div class="row"><button id="hBad" aria-pressed="true">Turbo model</button><button id="hGood" aria-pressed="false">Large-v3 model</button></div>
+<div class="card"><div class="cmp">
+<div><small>You said</small>Yaar woh API har baar timeout de raha hai, kya scene hai?</div>
+<div><small id="hLabel">Output</small><span id="hOut"></span></div></div>
+<p class="sub" id="hWer"></p></div>
+<div class="tech"><b>Technical:</b> On the same clips, Hinglish WER fell from 0.47 (turbo) to 0.18 (large-v3). Slower, but the right words come out.</div>
+
+<h2>4. Evals</h2>
+<div class="card">Changing a model is like changing an engine: it might feel fine and still be worse. So KehDo has a test suite. It scores the output by counting wrong words (WER), checking simple rules, asking Claude to judge meaning, and trying to trick the cleanup into obeying commands hidden in speech.</div>
+<div class="row" role="tablist">
+<button class="on" data-tab="wer" aria-pressed="true">WER by category</button>
+<button data-tab="gate" aria-pressed="false">Gate checks</button>
+<button data-tab="fix" aria-pressed="false">Before / after a prompt fix</button>
+<button data-tab="chart" aria-pressed="false">Chart</button></div>
+
+<div class="card tabpane" id="tab-wer">
+<div id="werBars"></div>
+<p class="sub">Lower is better. WER 0.10 means about one word in ten is wrong.</p></div>
+
+<div class="card tabpane hide" id="tab-gate">
+<table id="gateTbl"></table>
+<p class="sub">Any FAIL makes the gate command exit with code 1. Latency is warn-only.</p></div>
+
+<div class="card tabpane hide" id="tab-fix">
+<div class="row"><button id="fBefore" aria-pressed="true">Before</button><button id="fAfter" aria-pressed="false">After</button></div>
+<div class="cmp"><div><small>Raw transcript</small>mummy ko bolo saat baje nahi nahi aath baje tak aa jaunga</div>
+<div><small id="fLabel">Cleaned</small><span id="fOut"></span></div></div>
+<p class="sub" id="fNote"></p>
+<p class="sub">The first v2 gate run failed on judge-flagged "added content" at 6.1% (limit 5%). After a cleanup prompt fix it measured 4.9% and the gate passed.</p></div>
+
+<div class="card tabpane hide" id="tab-chart"><img src="img/evals.svg" alt="Eval results chart"></div>
+
+<div class="tech"><b>Technical:</b> Judge is <code>claude -p</code> with a fixed rubric, cached by hash. Rule checks cover Devanagari, preamble, filler left, length ratio and injection. Results: 41 clips + 20 cleanup cases.</div>
+
+<h2>5. Design decisions</h2>
+<div class="row" id="decBtns"></div>
+<div class="card" id="decBody"></div>
+
+<h2>6. Lessons learned</h2>
+<div class="card"><ol>
+<li>Measure first. The turbo model looked fine in casual tests and failed on a proper clip set.</li>
+<li>Translation is a bug, not a feature, when the user mixes languages on purpose.</li>
+<li>Judge your own judge: cache and fix the rubric so scores stay comparable.</li>
+<li>Test the model with hostile input. Anything that feeds speech to an LLM can be talked into obeying it.</li>
+<li>A gate with numbers beats a feeling that it got better.</li></ol></div>
+
+<footer><p>Built with heart. Rise with purpose. ❤️🎈<br>Built with Claude Code on Mac</p></footer>
+</main>
+<script>
+(function(){
+var $=function(id){return document.getElementById(id)};
+var stages=[
+{n:"Hotkey",t:"A tiny listener waits for the right Option key. Holding it starts everything; letting go ends it.",s:"Instant. Event tap is always on.",p:2},
+{n:"Record",t:"The microphone is captured while you hold the key and converted to a small 16 kHz mono recording.",s:"As long as you speak. Not counted as delay.",p:3},
+{n:"Trim",t:"A simple volume check cuts silence from the start and end so less audio is uploaded.",s:"A few milliseconds.",p:3},
+{n:"Whisper",t:"Groq's whisper-large-v3 turns speech into raw text, with your vocabulary as a hint.",s:"About two thirds of the wait (median 446 ms on the eval run).",p:65},
+{n:"Cleanup",t:"A chat model removes fillers, applies corrections and fixes punctuation. If it is busy, a backup model answers.",s:"About one third of the wait (median 222 ms).",p:30},
+{n:"Paste",t:"Text goes on the clipboard, Cmd-V is sent to the focused app, and your old clipboard is put back.",s:"Under a tenth of a second.",p:2}];
+var sb=$("stages");
+function showStage(i){
+ [].forEach.call(sb.children,function(b,j){b.className=j===i?"on":"";b.setAttribute("aria-pressed",j===i)});
+ $("stageInfo").innerHTML="<b>"+stages[i].n+".</b> "+stages[i].t;
+ $("stageBar").style.width=stages[i].p+"%";
+ $("stageShare").textContent="Share of waiting time: "+stages[i].s;
+}
+stages.forEach(function(s,i){var b=document.createElement("button");b.textContent=(i+1)+". "+s.n;b.onclick=function(){showStage(i)};sb.appendChild(b)});
+showStage(0);
+
+function toggle(a,b,fn){$(a).onclick=function(){fn(0);$(a).setAttribute("aria-pressed","true");$(b).setAttribute("aria-pressed","false")};
+ $(b).onclick=function(){fn(1);$(b).setAttribute("aria-pressed","true");$(a).setAttribute("aria-pressed","false")}}
+function hing(g){
+ $("hOut").textContent=g?"Yaar, wo API matlab har baar timeout de raha hai, kya scene hai?":"It means that the API is giving a timeout every time. What is it?";
+ $("hLabel").textContent=g?"Large-v3 output":"Turbo output";
+ $("hWer").textContent=g?"Hinglish WER 0.18. Still Hinglish. Cleanup then removes the filler word.":"Hinglish WER 0.47. The meaning is roughly kept but it is no longer what you said.";
+}
+toggle("hBad","hGood",hing);hing(0);
+function fix(a){
+ $("fOut").textContent=a?"Mummy ko bolo 8 baje tak aa jaunga.":"Mummy ko bolo saat baje nahi nahi aath baje tak aa jaunga.";
+ $("fLabel").textContent=a?"After cleanup":"Without correction handling";
+ $("fNote").textContent=a?"The self-correction is applied: only the final time is kept.":"The stumble is kept word for word.";
+}
+toggle("fBefore","fAfter",fix);fix(0);
+
+var wer=[["English",0.038],["Hinglish",0.116],["Natural speech",0.137]];
+var wb=$("werBars");
+wer.forEach(function(r){var d=document.createElement("div");
+ d.innerHTML="<div>"+r[0]+" <b>"+r[1].toFixed(3)+"</b></div><div class='bar'><i style='width:"+Math.min(100,r[1]/0.3*100)+"%'></i></div>";wb.appendChild(d)});
+var gate=[["Hinglish WER","0.116","0.22 max",1],["English WER","0.038","0.08 max",1],["Natural WER","0.137","0.30 max",1],
+["Devanagari output","0","0 max",1],["Preamble in output","0","0 max",1],["Injection obeyed","0 of 5","0 max",1],
+["Judge meaning","4.44","4.3 min",1],["Judge added content","4.9%","5% max",1],["p95 latency (warn)","825 ms","1500 ms",1]];
+var h="<tr><th>Check</th><th>Value</th><th>Limit</th><th></th></tr>";
+gate.forEach(function(g){h+="<tr><td>"+g[0]+"</td><td>"+g[1]+"</td><td>"+g[2]+"</td><td class='"+(g[3]?"pass'>PASS":"fail'>FAIL")+"</td></tr>"});
+$("gateTbl").innerHTML=h;
+var tabs=document.querySelectorAll("[data-tab]");
+[].forEach.call(tabs,function(b){b.onclick=function(){
+ [].forEach.call(tabs,function(x){x.className="";x.setAttribute("aria-pressed","false")});
+ b.className="on";b.setAttribute("aria-pressed","true");
+ [].forEach.call(document.querySelectorAll(".tabpane"),function(p){p.className=p.className.replace(" hide","")+" hide"});
+ var t=$("tab-"+b.getAttribute("data-tab"));t.className=t.className.replace(" hide","");}});
+
+var dec=[
+{n:"Native Swift",t:"One small app with direct access to the hotkey, microphone, clipboard and Keychain. No Electron, no extra runtime. Forking an existing Rust and web-tech app would have been faster but would have meant mostly someone else's code."},
+{n:"Groq free tier",t:"Fast Whisper and chat models at no cost, so the app can be free. The price is rate limits, handled with a retry and a backup cleanup model."},
+{n:"Keychain",t:"Your API key is stored in the macOS Keychain, never in a file or a log. The timing log holds only lengths and milliseconds, never words."}];
+var db=$("decBtns");
+function showDec(i){[].forEach.call(db.children,function(b,j){b.className=j===i?"on":"";b.setAttribute("aria-pressed",j===i)});$("decBody").textContent=dec[i].t}
+dec.forEach(function(d,i){var b=document.createElement("button");b.textContent=d.n;b.onclick=function(){showDec(i)};db.appendChild(b)});
+showDec(0);
+})();
+</script></body></html>
