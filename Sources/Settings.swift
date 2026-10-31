@@ -8,6 +8,11 @@ enum Settings {
         get { d.object(forKey: "cleanup") as? Bool ?? true }
         set { d.set(newValue, forKey: "cleanup") }
     }
+    /// Apple voice processing on the mic: noise suppression, echo cancellation, auto gain.
+    static var noiseReduction: Bool {
+        get { d.object(forKey: "noiseReduction") as? Bool ?? true }
+        set { d.set(newValue, forKey: "noiseReduction") }
+    }
     static var notesFolder: String? {
         get { d.string(forKey: "notesFolder") }
         set { d.set(newValue, forKey: "notesFolder") }

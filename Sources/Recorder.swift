@@ -1,14 +1,29 @@
 import AVFoundation
+import CoreAudio
 
 /// Records the default mic as 16 kHz mono 16-bit PCM — the format Whisper wants —
 /// and trims leading/trailing silence before upload.
 final class Recorder {
     static let sampleRate = 16_000.0
 
+    /// Serial queue for start() and stop(), so a hang inside CoreAudio cannot block the main thread.
+    let queue = DispatchQueue(label: "com.tatavarthitarun.KehDo.audio")
+
     // A fresh engine per recording follows the current default mic. A long-lived engine keeps
     // listening to the old device after AirPods connect or disconnect, and records silence.
     private var engine = AVAudioEngine()
     private(set) var peakRMS = 0.0
+    /// Whether the last recording actually ran with voice processing (it can fail on some devices).
+    private(set) var voiceProcessing = false
+    /// Milliseconds from start() to the first buffer, and to the first non-silent one. A Bluetooth
+    /// mic (AirPods) can take a while to come alive, and anything said before that is lost.
+    private(set) var firstBufferMs: Int?
+    private(set) var firstSoundMs: Int?
+    private var startedAt = Date()
+    /// Diagnostics for the no-sound case: input format, buffers seen, loudest raw input sample.
+    private(set) var inputFormat = ""
+    private(set) var buffers = 0
+    private(set) var rawPeak: Float = 0
     private var samples: [Int16] = []
     private let lock = NSLock()
     private var smoothedLevel = 0.0
@@ -16,27 +31,109 @@ final class Recorder {
     /// Current mic level, 0...1, smoothed (fast attack, slow decay). Safe to read from any thread.
     var level: Double { lock.lock(); defer { lock.unlock() }; return smoothedLevel }
 
+    /// Set when voice processing delivered no audio on this device; later recordings skip it until relaunch.
+    private var voiceProcessingBroken = false
+    private var session = 0
+
+    /// A Bluetooth mic takes ~3 s to wake, so its engine stays running between recordings for this
+    /// long. Buffers are dropped unless `capturing`. It costs the orange dot and AirPods music quality.
+    private static let keepWarmSeconds = 120.0
+    private var capturing = false
+    private var warmDevice = AudioObjectID(kAudioObjectUnknown)
+    private var coolDown: DispatchWorkItem?
+    private(set) var warmStart = false
+    var isWarm: Bool { coolDown != nil }
+    var hasAudio: Bool { lock.lock(); defer { lock.unlock() }; return firstBufferMs != nil }
+    /// Called from the audio thread when a recording gets its first buffer.
+    var onFirstBuffer: (() -> Void)?
+
     func start() throws {
-        lock.lock(); samples.removeAll(keepingCapacity: true); smoothedLevel = 0; lock.unlock()
-        if engine.isRunning { engine.stop() }
+        coolDown?.cancel(); coolDown = nil
+        lock.lock(); samples.removeAll(keepingCapacity: true); smoothedLevel = 0
+        firstBufferMs = nil; firstSoundMs = nil; startedAt = Date()
+        buffers = 0; rawPeak = 0; capturing = true; lock.unlock()
+        session += 1
+        if UserDefaults.standard.bool(forKey: "debugMicHang") { Thread.sleep(forTimeInterval: 60) }
+        let wanted = Settings.noiseReduction && !voiceProcessingBroken
+        let device = Recorder.defaultInput()
+        warmStart = engine.isRunning && device == warmDevice && device != AudioObjectID(kAudioObjectUnknown)
+            && voiceProcessing == wanted
+        if warmStart { return }
+        do { try startEngine(voiceProcessing: wanted) } catch {
+            lock.lock(); capturing = false; lock.unlock()
+            throw error
+        }
+        warmDevice = Recorder.isBluetooth(device) ? device : AudioObjectID(kAudioObjectUnknown)
+        guard voiceProcessing else { return }
+        // Watchdog: if the voice-processing unit stays silent, fall back to the raw mic for this
+        // recording instead of failing with "no microphone input".
+        let mine = session
+        queue.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, self.session == mine, self.engine.isRunning else { return }
+            self.lock.lock(); let seen = self.buffers; self.lock.unlock()
+            guard seen == 0 else { return }
+            NSLog("KehDo: voice processing gave no audio, falling back to the raw mic")
+            self.voiceProcessingBroken = true
+            try? self.startEngine(voiceProcessing: false)
+        }
+    }
+
+    private func startEngine(voiceProcessing wanted: Bool) throws {
+        if engine.isRunning { engine.inputNode.removeTap(onBus: 0); engine.stop() }
         engine = AVAudioEngine()
         let input = engine.inputNode
+        // Steady noise (a fan) made Whisper mishear words on the AirPods mic. Voice processing
+        // has to be switched on before the format is read, because it changes the input format.
+        voiceProcessing = false
+        if wanted {
+            do {
+                if #available(macOS 14.0, *) {
+                    // Otherwise every dictation turns the user's music and calls down. Must be set
+                    // before enabling: set after, the tap never receives a buffer (macOS 27, AirPods).
+                    input.voiceProcessingOtherAudioDuckingConfiguration =
+                        .init(enableAdvancedDucking: false, duckingLevel: .min)
+                }
+                try input.setVoiceProcessingEnabled(true)
+                voiceProcessing = true
+            } catch {
+                NSLog("KehDo: voice processing unavailable, recording raw: \(error)")
+            }
+        }
         let inFormat = input.outputFormat(forBus: 0)
+        inputFormat = "\(inFormat.channelCount)ch \(Int(inFormat.sampleRate))Hz"
         let outFormat = AVAudioFormat(commonFormat: .pcmFormatInt16, sampleRate: Recorder.sampleRate,
                                       channels: 1, interleaved: true)!
-        guard let converter = AVAudioConverter(from: inFormat, to: outFormat) else {
+        // Voice processing can hand over 3 identical channels, and converting those straight to mono
+        // gives silence. Copy channel 0 into a mono buffer and convert that.
+        guard let monoFormat = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: inFormat.sampleRate,
+                                             channels: 1, interleaved: false),
+              let converter = AVAudioConverter(from: monoFormat, to: outFormat) else {
             throw NSError(domain: "KehDo", code: 1, userInfo: [NSLocalizedDescriptionKey: "No audio converter for \(inFormat)"])
         }
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { [weak self] buffer, _ in
             guard let self else { return }
+            self.lock.lock(); let on = self.capturing; self.lock.unlock()
+            guard on else { return }
+            if let fc = buffer.floatChannelData {
+                var p: Float = 0
+                for c in 0..<Int(buffer.format.channelCount) {
+                    for i in 0..<Int(buffer.frameLength) { p = max(p, abs(fc[c][i])) }
+                }
+                self.lock.lock(); self.buffers += 1; self.rawPeak = max(self.rawPeak, p); self.lock.unlock()
+            }
+            guard let src = buffer.floatChannelData,
+                  let mono = AVAudioPCMBuffer(pcmFormat: monoFormat, frameCapacity: buffer.frameLength),
+                  let dst = mono.floatChannelData else { return }
+            mono.frameLength = buffer.frameLength
+            dst[0].update(from: src[0], count: Int(buffer.frameLength))
             let ratio = Recorder.sampleRate / inFormat.sampleRate
             let cap = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 32
             guard let out = AVAudioPCMBuffer(pcmFormat: outFormat, frameCapacity: cap) else { return }
             var fed = false
             converter.convert(to: out, error: nil) { _, status in
                 if fed { status.pointee = .noDataNow; return nil }
-                fed = true; status.pointee = .haveData; return buffer
+                fed = true; status.pointee = .haveData; return mono
             }
             guard let ch = out.int16ChannelData else { return }
             let chunk = UnsafeBufferPointer(start: ch[0], count: Int(out.frameLength))
@@ -45,9 +142,14 @@ final class Recorder {
             let rms = chunk.isEmpty ? 0 : (sum / Double(chunk.count)).squareRoot()
             let target = min(1, rms / 4000)
             self.lock.lock()
+            let since = Int(Date().timeIntervalSince(self.startedAt) * 1000)
+            let first = self.firstBufferMs == nil
+            if first { self.firstBufferMs = since }
+            if self.firstSoundMs == nil, rms > 50 { self.firstSoundMs = since }
             self.samples.append(contentsOf: chunk)
             self.smoothedLevel += (target - self.smoothedLevel) * (target > self.smoothedLevel ? 0.6 : 0.25)
             self.lock.unlock()
+            if first { self.onFirstBuffer?() }
         }
         engine.prepare()
         try engine.start()
@@ -55,14 +157,47 @@ final class Recorder {
 
     /// Stops and returns the trimmed clip, or nil if it held no speech.
     func stop() -> (wav: Data, seconds: Double, rawSeconds: Double)? {
-        engine.inputNode.removeTap(onBus: 0)
-        engine.stop()
-        lock.lock(); let all = samples; lock.unlock()
+        lock.lock(); capturing = false; let all = samples; let seen = buffers; lock.unlock()
+        // A warm engine that delivered nothing has lost its mic, so the next press starts fresh.
+        if engine.isRunning, warmDevice != AudioObjectID(kAudioObjectUnknown), !(warmStart && seen == 0) {
+            let item = DispatchWorkItem { [weak self] in self?.shutDown() }
+            coolDown = item
+            queue.asyncAfter(deadline: .now() + Recorder.keepWarmSeconds, execute: item)
+        } else {
+            shutDown()
+        }
         let raw = Double(all.count) / Recorder.sampleRate
         peakRMS = Recorder.peakRMS(all)
         guard let trimmed = Recorder.trimSilence(all) else { return nil }
         let secs = Double(trimmed.count) / Recorder.sampleRate
         return (Recorder.wav(trimmed), secs, raw)
+    }
+
+    private func shutDown() {
+        coolDown = nil
+        warmDevice = AudioObjectID(kAudioObjectUnknown)
+        engine.inputNode.removeTap(onBus: 0)
+        engine.stop()
+    }
+
+    private static func defaultInput() -> AudioObjectID {
+        var id = AudioObjectID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, 0, nil, &size, &id)
+        return id
+    }
+
+    private static func isBluetooth(_ device: AudioObjectID) -> Bool {
+        var transport: UInt32 = 0
+        var size = UInt32(MemoryLayout<UInt32>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioDevicePropertyTransportType,
+                                                 mScope: kAudioObjectPropertyScopeGlobal,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(device, &address, 0, nil, &size, &transport) == noErr else { return false }
+        return transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
     }
 
     /// Energy-based voice activity detection on 20 ms frames.

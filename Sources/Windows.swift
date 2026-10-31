@@ -321,6 +321,7 @@ private struct SettingsView: View {
     @ObservedObject var s = PermissionStatus.shared
     @State private var tab: SettingsTab? = .general
     @State private var cleanup = Settings.cleanup
+    @State private var noise = Settings.noiseReduction
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var notesPath = NoteWriter.folder.path
     @State private var vocab = Settings.vocabulary
@@ -381,6 +382,8 @@ private struct SettingsView: View {
                 if let loginError { Hint(loginError) }
                 Toggle("AI cleanup", isOn: Binding(get: { cleanup }, set: { cleanup = $0; Settings.cleanup = $0 })).tint(accent)
                 Hint("Removes filler words and fixes punctuation. Off pastes the raw transcript.")
+                Toggle("Reduce background noise", isOn: Binding(get: { noise }, set: { noise = $0; Settings.noiseReduction = $0 })).tint(accent)
+                Hint("Filters fans and room hum from the mic before transcribing. Applies from the next dictation.")
             }
             Box(title: "Notes folder") {
                 Text(notesPath).font(.system(size: 13)).textSelection(.enabled).lineLimit(2).truncationMode(.middle)

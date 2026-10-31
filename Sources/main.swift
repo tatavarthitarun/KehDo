@@ -267,12 +267,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         setIcon(recording: false)
         pill.levelProvider = { [weak self] in self?.recorder.level ?? 0 }
+        recorder.onFirstBuffer = { [weak self] in DispatchQueue.main.async { self?.micAwake() } }
         installEditMenu()
         buildMenu()
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
-        hotkey.onStart = { [weak self] mode in self?.begin(mode) }
-        hotkey.onStop = { [weak self] mode in self?.finish(mode) }
-        hotkey.onCancel = { [weak self] in self?.cancel() }
+        // Hop out of the event-tap callback before touching audio: starting the engine inside it
+        // blocked for ~3 s on AirPods, so the first words were never recorded. The main queue keeps
+        // start/stop in order.
+        hotkey.onStart = { [weak self] mode in DispatchQueue.main.async { self?.begin(mode) } }
+        hotkey.onStop = { [weak self] mode in DispatchQueue.main.async { self?.finish(mode) } }
+        hotkey.onCancel = { [weak self] in DispatchQueue.main.async { self?.cancel() } }
         startHotkey()
         if !UserDefaults.standard.bool(forKey: "loginItemSet") {
             try? SMAppService.mainApp.register()
@@ -301,20 +305,80 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: pipeline
 
-    private func begin(_ mode: Hotkey.Mode) {
-        do {
-            try recorder.start()
-            recordingSince = Date()
-            groq.warm()
-            setIcon(recording: true)
-            pill.showListening(EvalClips.on ? "Eval clip \(EvalClips.next)" : nil)
-        } catch {
-            fail("Mic error: \(error.localizedDescription)")
+    private var pressedAt = Date()
+    private var startBlockMs = 0
+    private var startFailed = false
+    private var restarting = false
+    private var micWaking = false
+    /// Long enough for a slow Bluetooth mic, which can take ~3 s to start.
+    private static let audioTimeout = 8.0
+
+    /// AVAudioEngine can hang inside CoreAudio, and on the main thread that froze the menu and the
+    /// hotkeys until a manual restart. Audio work runs on the recorder's queue; a step that never
+    /// returns restarts the app, because a thread stuck in CoreAudio cannot be recovered.
+    private func onAudio(_ step: String, _ work: @escaping () -> Void) {
+        let watchdog = DispatchWorkItem { [weak self] in self?.micHung(step) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.audioTimeout, execute: watchdog)
+        recorder.queue.async { work(); watchdog.cancel() }
+    }
+
+    private func micHung(_ step: String) {
+        guard !restarting else { return }
+        restarting = true
+        Timings.log(["event": "mic_hang", "step": step])
+        pill.showMessage("Mic stuck, restarting KehDo")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            let relaunch = Process()
+            relaunch.executableURL = URL(fileURLWithPath: "/bin/sh")
+            relaunch.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", Bundle.main.bundlePath]
+            try? relaunch.run()
+            exit(0)
         }
     }
 
+    private func begin(_ mode: Hotkey.Mode) {
+        pressedAt = Date()
+        let pressed = pressedAt
+        let since = Date()
+        recordingSince = since
+        micWaking = false
+        setIcon(recording: true)
+        pill.showListening(listeningText)
+        // Tell the user when the mic is not live yet, so nothing is said into a sleeping Bluetooth mic.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            guard let self, self.recordingSince == since, !self.recorder.hasAudio else { return }
+            self.micWaking = true
+            self.pill.showListening("Waking mic...")
+        }
+        onAudio("start") { [self] in
+            do {
+                startFailed = false
+                try recorder.start()
+                startBlockMs = ms(since: pressed)
+                DispatchQueue.main.async { self.groq.warm() }
+            } catch {
+                startFailed = true
+                Timings.log(["event": "mic_error", "error": String(error.localizedDescription.prefix(160))])
+                DispatchQueue.main.async {
+                    self.recordingSince = nil
+                    self.setIcon(recording: false)
+                    self.fail("Mic error: \(error.localizedDescription)")
+                }
+            }
+        }
+    }
+
+    private var listeningText: String? { EvalClips.on ? "Eval clip \(EvalClips.next)" : nil }
+
+    private func micAwake() {
+        guard micWaking else { return }
+        micWaking = false
+        if recordingSince != nil { pill.showListening(listeningText) }
+    }
+
     private func cancel() {
-        _ = recorder.stop()
+        if recordingSince != nil { Timings.log(["event": "cancelled", "hold_ms": ms(since: pressedAt)]) }
+        onAudio("cancel") { [self] in _ = recorder.stop() }
         recordingSince = nil
         setIcon(recording: false)
         pill.hide()
@@ -325,12 +389,30 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard recordingSince != nil else { return }
         recordingSince = nil
         let released = Date()
-        guard let clip = recorder.stop() else {
-            // Logged so a dead or wrong mic shows up as a pattern instead of failing silently.
-            Timings.log(["event": "no_speech", "peak_rms": Int(recorder.peakRMS), "mic": AVCaptureDevice.default(for: .audio)?.localizedName ?? "?"])
-            flash(recorder.peakRMS < 50 ? "No sound from mic" : "Didn't catch that")
-            return
+        let holdMs = ms(since: pressedAt)
+        onAudio("stop") { [self] in
+            guard !startFailed else { return }
+            // Snapshot now: the log is written after transcription, by when a new press may have reset these.
+            let mic: [String: Any] = ["hold_ms": holdMs, "start_block_ms": startBlockMs,
+                                      "first_buffer_ms": recorder.firstBufferMs ?? -1, "first_sound_ms": recorder.firstSoundMs ?? -1,
+                                      "voice_processing": recorder.voiceProcessing, "warm_start": recorder.warmStart,
+                                      "mic": AVCaptureDevice.default(for: .audio)?.localizedName ?? "?"]
+            guard let clip = recorder.stop() else {
+                // Logged so a dead or wrong mic shows up as a pattern instead of failing silently.
+                Timings.log(["event": "no_speech", "peak_rms": Int(recorder.peakRMS),
+                             "input_format": recorder.inputFormat, "buffers": recorder.buffers, "raw_peak": Double(recorder.rawPeak)]
+                            .merging(mic) { a, _ in a })
+                let wokeLate = recorder.buffers == 0 && recorder.isWarm
+                let message = wokeLate ? "Mic ready now, try again" : recorder.peakRMS < 50 ? "No sound from mic" : "Didn't catch that"
+                DispatchQueue.main.async { self.flash(message) }
+                return
+            }
+            DispatchQueue.main.async { self.process(clip, mode: mode, mic: mic, released: released) }
         }
+    }
+
+    private func process(_ clip: (wav: Data, seconds: Double, rawSeconds: Double), mode: Hotkey.Mode,
+                         mic: [String: Any], released: Date) {
         pill.showThinking()
         let useCleanup = Settings.cleanup
 
@@ -338,7 +420,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var log: [String: Any] = ["mode": mode == .paste ? "paste" : "note",
                                       "audio_s": round(clip.seconds * 100) / 100,
                                       "raw_audio_s": round(clip.rawSeconds * 100) / 100,
-                                      "stt_model": groq.sttModel]
+                                      "stt_model": groq.sttModel].merging(mic) { a, _ in a }
             do {
                 let t0 = Date()
                 let raw = try await groq.transcribe(wav: clip.wav)

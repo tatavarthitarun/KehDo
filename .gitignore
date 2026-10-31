@@ -21,6 +21,7 @@ build/
 
 # voice clips stay local
 harness/clips/
+harness/clips_*/
 harness/results/*.wav
 
 harness/results/*/
