@@ -267,7 +267,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ note: Notification) {
         setIcon(recording: false)
         pill.levelProvider = { [weak self] in self?.recorder.level ?? 0 }
-        recorder.onFirstBuffer = { [weak self] in DispatchQueue.main.async { self?.micAwake() } }
+        recorder.onLive = { [weak self] in DispatchQueue.main.async { self?.micAwake() } }
+        recorder.onInterrupted = { [weak self] in DispatchQueue.main.async { self?.micInterrupted() } }
         installEditMenu()
         buildMenu()
         AVCaptureDevice.requestAccess(for: .audio) { _ in }
@@ -376,6 +377,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if recordingSince != nil { pill.showListening(listeningText) }
     }
 
+    private func micInterrupted() {
+        guard recordingSince != nil, !recorder.hasAudio else { return }
+        micWaking = true
+        pill.showListening("Waking mic...")
+    }
+
     private func cancel() {
         if recordingSince != nil { Timings.log(["event": "cancelled", "hold_ms": ms(since: pressedAt)]) }
         onAudio("cancel") { [self] in _ = recorder.stop() }
@@ -396,13 +403,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let mic: [String: Any] = ["hold_ms": holdMs, "start_block_ms": startBlockMs,
                                       "first_buffer_ms": recorder.firstBufferMs ?? -1, "first_sound_ms": recorder.firstSoundMs ?? -1,
                                       "voice_processing": recorder.voiceProcessing, "warm_start": recorder.warmStart,
+                                      "engine_restarts": recorder.restarts,
                                       "mic": AVCaptureDevice.default(for: .audio)?.localizedName ?? "?"]
             guard let clip = recorder.stop() else {
                 // Logged so a dead or wrong mic shows up as a pattern instead of failing silently.
                 Timings.log(["event": "no_speech", "peak_rms": Int(recorder.peakRMS),
                              "input_format": recorder.inputFormat, "buffers": recorder.buffers, "raw_peak": Double(recorder.rawPeak)]
                             .merging(mic) { a, _ in a })
-                let wokeLate = recorder.buffers == 0 && recorder.isWarm
+                let wokeLate = !recorder.hasAudio && recorder.isWarm
                 let message = wokeLate ? "Mic ready now, try again" : recorder.peakRMS < 50 ? "No sound from mic" : "Didn't catch that"
                 DispatchQueue.main.async { self.flash(message) }
                 return

@@ -43,15 +43,28 @@ final class Recorder {
     private var coolDown: DispatchWorkItem?
     private(set) var warmStart = false
     var isWarm: Bool { coolDown != nil }
-    var hasAudio: Bool { lock.lock(); defer { lock.unlock() }; return firstBufferMs != nil }
-    /// Called from the audio thread when a recording gets its first buffer.
-    var onFirstBuffer: (() -> Void)?
+    /// True once the mic is really delivering. A single all-zero buffer does not count: AirPods send
+    /// one just before macOS stops the engine. Several in a row do, since a live mic can be that quiet.
+    private var live = false
+    private var engineBuffers = 0
+    private static let liveBuffers = 3
+    var hasAudio: Bool { lock.lock(); defer { lock.unlock() }; return live }
+    /// Called from the audio thread when a recording's mic goes live, also after a restart.
+    var onLive: (() -> Void)?
+    /// Called on `queue` when the engine was stopped under a running recording and is being restarted.
+    var onInterrupted: (() -> Void)?
+
+    /// Engine restarts during this recording, capped so a flapping device cannot loop forever.
+    private(set) var restarts = 0
+    private static let maxRestarts = 6
+    private var configObserver: NSObjectProtocol?
 
     func start() throws {
         coolDown?.cancel(); coolDown = nil
         lock.lock(); samples.removeAll(keepingCapacity: true); smoothedLevel = 0
         firstBufferMs = nil; firstSoundMs = nil; startedAt = Date()
-        buffers = 0; rawPeak = 0; capturing = true; lock.unlock()
+        buffers = 0; rawPeak = 0; live = false; engineBuffers = 0; capturing = true; lock.unlock()
+        restarts = 0
         session += 1
         if UserDefaults.standard.bool(forKey: "debugMicHang") { Thread.sleep(forTimeInterval: 60) }
         let wanted = Settings.noiseReduction && !voiceProcessingBroken
@@ -80,7 +93,14 @@ final class Recorder {
 
     private func startEngine(voiceProcessing wanted: Bool) throws {
         if engine.isRunning { engine.inputNode.removeTap(onBus: 0); engine.stop() }
+        if let configObserver { NotificationCenter.default.removeObserver(configObserver) }
         engine = AVAudioEngine()
+        lock.lock(); engineBuffers = 0; lock.unlock()
+        // Hop to `queue`: replacing an engine inside its own notification can deadlock.
+        configObserver = NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil) { [weak self, weak engine] _ in
+            self?.queue.async { if let self, let engine { self.configChanged(engine) } }
+        }
         let input = engine.inputNode
         // Steady noise (a fan) made Whisper mishear words on the AirPods mic. Voice processing
         // has to be switched on before the format is read, because it changes the input format.
@@ -143,16 +163,50 @@ final class Recorder {
             let target = min(1, rms / 4000)
             self.lock.lock()
             let since = Int(Date().timeIntervalSince(self.startedAt) * 1000)
-            let first = self.firstBufferMs == nil
-            if first { self.firstBufferMs = since }
+            if self.firstBufferMs == nil { self.firstBufferMs = since }
+            self.engineBuffers += 1
+            let wentLive = !self.live && (rms > 0 || self.engineBuffers >= Recorder.liveBuffers)
+            if wentLive { self.live = true }
             if self.firstSoundMs == nil, rms > 50 { self.firstSoundMs = since }
             self.samples.append(contentsOf: chunk)
             self.smoothedLevel += (target - self.smoothedLevel) * (target > self.smoothedLevel ? 0.6 : 0.25)
             self.lock.unlock()
-            if first { self.onFirstBuffer?() }
+            if wentLive { self.onLive?() }
         }
         engine.prepare()
         try engine.start()
+    }
+
+    /// macOS stops the engine when the mic changes under it: AirPods drop from 48 to 24 kHz as their
+    /// mic opens, or the default input switches. Restart on the new format and keep the samples so far.
+    private func configChanged(_ changed: AVAudioEngine) {
+        guard changed === engine, !engine.isRunning else { return }
+        lock.lock(); let recording = capturing; live = false; lock.unlock()
+        guard recording || coolDown != nil else { return }
+        if recording { onInterrupted?() }
+        restart()
+    }
+
+    private func restart() {
+        lock.lock(); let recording = capturing; lock.unlock()
+        // A press or release may have started or shut down the engine while a retry was waiting.
+        guard !engine.isRunning, recording || coolDown != nil else { return }
+        let device = Recorder.defaultInput()
+        let bluetooth = Recorder.isBluetooth(device)
+        // Idle: keep only a Bluetooth mic warm, never open another mic nobody asked for.
+        guard restarts < Recorder.maxRestarts, recording || bluetooth else {
+            NSLog("KehDo: not restarting the mic (restarts: \(restarts), recording: \(recording))")
+            if !recording { coolDown?.cancel(); shutDown() }
+            return
+        }
+        restarts += 1
+        do {
+            try startEngine(voiceProcessing: voiceProcessing)
+            warmDevice = bluetooth ? device : AudioObjectID(kAudioObjectUnknown)
+        } catch {
+            NSLog("KehDo: mic restart failed: \(error)")
+            queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.restart() }
+        }
     }
 
     /// Stops and returns the trimmed clip, or nil if it held no speech.
