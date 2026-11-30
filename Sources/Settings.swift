@@ -10,7 +10,7 @@ enum Settings {
     }
     /// Apple voice processing on the mic: noise suppression, echo cancellation, auto gain.
     static var noiseReduction: Bool {
-        get { d.object(forKey: "noiseReduction") as? Bool ?? true }
+        get { d.object(forKey: "noiseReduction") as? Bool ?? false }
         set { d.set(newValue, forKey: "noiseReduction") }
     }
     static var notesFolder: String? {
