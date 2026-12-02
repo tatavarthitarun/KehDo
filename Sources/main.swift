@@ -110,6 +110,13 @@ final class Pill {
         present(autoHide: 0.9)
     }
 
+    func showSpeaking(_ text: String = "Reading · Esc to stop") {
+        stopLevels()
+        setSymbol("speaker.wave.2.fill", color: Pill.accent)
+        layout(.done, text: text)
+        present(autoHide: nil)
+    }
+
     func showMessage(_ text: String) {
         stopLevels()
         setSymbol("exclamationmark.circle", color: .systemOrange)
@@ -259,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let recorder = Recorder()
     private let groq = Groq(apiKey: { Keychain.get() })
     private let pill = Pill()
+    private let speaker = Speaker()
     private var recordingSince: Date?
     private var hotkeyRetry: Timer?
 
@@ -278,7 +286,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         hotkey.onStart = { [weak self] mode in DispatchQueue.main.async { self?.begin(mode) } }
         hotkey.onStop = { [weak self] mode in DispatchQueue.main.async { self?.finish(mode) } }
         hotkey.onCancel = { [weak self] in DispatchQueue.main.async { self?.cancel() } }
+        hotkey.onSpeak = { [weak self] in DispatchQueue.main.async { self?.readSelection() } }
+        hotkey.onEscape = { [weak self] in DispatchQueue.main.async { self?.speaker.stop() } }
+        speaker.onStart = { [weak self] in
+            guard let self else { return }
+            if let n = self.speakNotice { self.pill.showSpeaking(n) } else { self.pill.showSpeaking() }
+        }
+        speaker.onFinish = { [weak self] in self?.pill.hide() }
+        speaker.onNotice = { [weak self] in self?.speakNotice = $0 }
+        speaker.onReport = { [weak self] fields in
+            Timings.log(["event": "read_aloud", "chars": self?.speakChars ?? 0].merging(fields) { a, _ in a })
+        }
         startHotkey()
+        ClipboardWatch.start()
         if !UserDefaults.standard.bool(forKey: "loginItemSet") {
             try? SMAppService.mainApp.register()
             UserDefaults.standard.set(true, forKey: "loginItemSet")
@@ -337,7 +357,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    // MARK: read aloud
+
+    /// Tap right Cmd: read the selected text aloud; tap again while reading to stop.
+    private func readSelection() {
+        if speaker.isSpeaking { speaker.stop(); return }
+        // A right Ctrl tap starts a note first, which already stopped the speech: that tap meant "stop".
+        if let t = speechStoppedAt, Date().timeIntervalSince(t) < 1 { speechStoppedAt = nil; return }
+        guard recordingSince == nil else { return }
+        Selection.read { [weak self] text in
+            guard let self else { return }
+            let t = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if t.isEmpty { self.flash("Select some text first"); return }
+            self.speakNotice = nil
+            self.speakChars = t.count
+            self.pill.showThinking()
+            self.speaker.speak(t)
+        }
+    }
+
+    private var speechStoppedAt: Date?
+    private var speakNotice: String?
+    private var speakChars = 0
+
     private func begin(_ mode: Hotkey.Mode) {
+        if speaker.isSpeaking { speaker.stop(); speechStoppedAt = Date() } // the mic must not hear KehDo reading
         pressedAt = Date()
         let pressed = pressedAt
         let since = Date()
@@ -536,7 +580,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func buildMenu() {
         let m = NSMenu()
-        let hint = NSMenuItem(title: "Hold right Alt/⌥ to dictate · right Ctrl for a note", action: nil, keyEquivalent: "")
+        let hint = NSMenuItem(title: "Hold right Alt/⌥ to dictate · right Ctrl for a note · tap right ⌘ or right Ctrl to read aloud", action: nil, keyEquivalent: "")
         hint.isEnabled = false
         m.addItem(hint)
         if !AXIsProcessTrusted() {

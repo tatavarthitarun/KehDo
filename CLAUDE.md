@@ -12,18 +12,23 @@ Free Wispr Flow replacement for macOS: hold right Option, speak English or Hingl
 
 ## Layout
 - `Sources/main.swift` — app delegate, menu, listening pill, the record → transcribe → clean → paste pipeline
-- `Sources/Hotkey.swift` — `CGEventTap` hold-to-talk on bare right Option/Alt (paste) / right Control (note)
+- `Sources/Hotkey.swift` — `CGEventTap` hold-to-talk on bare right Option/Alt (paste) / right Control (note); tap right Cmd or right Control (<0.35 s) = read aloud, Esc stops
+- `Sources/Speaker.swift` — read aloud: selection (AX of frontmost app → synthetic Cmd-C → text copied in last 20 s via `ClipboardWatch`), Apple `AVSpeechSynthesizer` offline voice, routes to Gemini
+- `Sources/GeminiSpeech.swift` — Gemini TTS: SSE-streamed 24 kHz PCM → `AVAudioEngine` + time-pitch; 4 free models chained, each skipped after a 429 until Google's `retryDelay`
 - `Sources/Recorder.swift` — `AVAudioEngine` → 16 kHz mono Int16, energy VAD trim, WAV encode
 - `Sources/Groq.swift` — Whisper transcription + chat cleanup, cleanup prompt in `Prompts`
 - `Sources/Output.swift` — paste with clipboard restore, LifeOS note writer, Keychain, timings log
 - `harness/` — evaluation clips (gitignored) and the WER/latency runner
 
 ## Conventions
-- API key only in the Keychain (`com.tatavarthitarun.KehDo`). Never in files, logs, or commands.
+- API keys only in the Keychain (service `com.tatavarthitarun.KehDo`, accounts `groq-api-key`, `gemini-api-key`). Never in files, logs, or commands.
 - Timings log holds lengths and milliseconds only, never transcript text.
 - No GPL code (VoiceInk, FluidVoice). Handy (MIT) may be read for patterns, not copied.
 
 ## Traps
+- Gemini TTS models read any style instruction aloud and reject `systemInstruction` (400 "Developer instruction is not enabled"): send the text only.
+- Gemini TTS free tier = 10 requests/day per model; one reading must stay one request (chunks ≤2,500 chars).
+- A Keychain password prompt (after a rebuild) turns on secure input, which blocks every key tap until it is answered.
 - Xcode license must be accepted (`sudo xcodebuild -license accept`) or `swiftc` and `git` fail.
 - Ad-hoc signing changes the code hash every build, so macOS drops Accessibility/Input Monitoring. `build.sh` uses the `KehDo Dev` identity when present.
 

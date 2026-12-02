@@ -59,6 +59,8 @@ final class WindowController {
     static let welcome = WindowController(title: "Welcome to KehDo", view: AnyView(WelcomeView()), size: nil)
     static let settings = WindowController(title: "KehDo Settings", view: AnyView(SettingsView()), size: NSSize(width: 680, height: 460))
     private static let all = [welcome, settings]
+    /// Keeps the Settings "Test" voice alive while it speaks.
+    static var testSpeaker: Speaker?
     static var anyVisible: Bool { all.contains { $0.window?.isVisible == true } }
 
     private let title: String, view: AnyView, size: NSSize?
@@ -327,6 +329,13 @@ private struct SettingsView: View {
     @State private var vocab = Settings.vocabulary
     @State private var stt = Settings.sttModel
     @State private var cleanupModel = Settings.cleanupModel
+    @State private var voice = Speaker.voice(Settings.speechVoice)?.identifier ?? ""
+    @State private var rate = Settings.speechRate
+    @State private var engine = Settings.speechEngine
+    @State private var gVoice = Settings.geminiVoice
+    @State private var geminiKey = ""
+    @State private var geminiKeySaved = Keychain.get(Keychain.gemini) != nil
+    @State private var replacingGemini = false
     @State private var replacingKey = false
     @State private var loginError: String?
 
@@ -375,7 +384,55 @@ private struct SettingsView: View {
         VStack(alignment: .leading, spacing: 20) {
             Box(title: "Hotkeys") {
                 Text("Right Alt / ⌥ — dictate and paste").font(.system(size: 13))
-                Text("Right Ctrl — save a note to \(URL(fileURLWithPath: notesPath).lastPathComponent)").font(.system(size: 13))
+                Text("Hold right Ctrl — save a note to \(URL(fileURLWithPath: notesPath).lastPathComponent)").font(.system(size: 13))
+                Text("Tap right ⌘ or right Ctrl — read selected text aloud (tap again or Esc to stop)").font(.system(size: 13))
+            }
+            Box(title: "Read aloud") {
+                Picker("Engine", selection: Binding(get: { engine }, set: { engine = $0; Settings.speechEngine = $0 })) {
+                    Text("Gemini — natural, online").tag("gemini")
+                    Text("Apple — offline").tag("apple")
+                }
+                if engine == "gemini" {
+                    Picker("Gemini voice", selection: Binding(get: { gVoice }, set: { gVoice = $0; Settings.geminiVoice = $0 })) {
+                        ForEach(GeminiSpeech.voices, id: \.self) { Text($0).tag($0) }
+                    }
+                    if geminiKeySaved && !replacingGemini {
+                        HStack {
+                            Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                            Text("Gemini key saved in your Keychain").font(.system(size: 13))
+                            Button("Replace key…") { replacingGemini = true }
+                        }
+                    } else {
+                        HStack {
+                            SecureField("Gemini API key", text: $geminiKey).textFieldStyle(.roundedBorder).onSubmit(saveGemini)
+                            Button("Save", action: saveGemini).buttonStyle(.bordered)
+                                .disabled(geminiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            Link("Get a free key", destination: URL(string: "https://aistudio.google.com/apikey")!).font(.system(size: 11))
+                        }
+                    }
+                }
+                Picker(engine == "gemini" ? "Offline backup voice" : "Voice",
+                       selection: Binding(get: { voice }, set: { voice = $0; Settings.speechVoice = $0 })) {
+                    ForEach(Speaker.choices, id: \.identifier) { v in Text(Speaker.label(v)).tag(v.identifier) }
+                }
+                HStack {
+                    Text("Speed").font(.system(size: 13))
+                    Slider(value: Binding(get: { rate }, set: { rate = $0; Settings.speechRate = $0 }), in: 0.3...0.7, step: 0.025) {
+                        EmptyView()
+                    } minimumValueLabel: { Image(systemName: "tortoise") } maximumValueLabel: { Image(systemName: "hare") }
+                    .tint(accent)
+                    Text(String(format: "%.2f×", rate / 0.5)).font(.system(size: 12).monospacedDigit()).frame(width: 44)
+                    Button("Test") {
+                        WindowController.testSpeaker?.stop()
+                        let s = Speaker()
+                        WindowController.testSpeaker = s
+                        s.speak("Hello! KehDo will read your selected text like this. Theek hai?")
+                    }
+                }
+                Hint("1.0× is normal speed. Changes apply to the next reading; press Test to hear it.")
+                if engine == "gemini" {
+                    Hint("Gemini sends the selected text to Google. On the free tier Google may use it to improve its products, so avoid reading passwords or private notes. If the free limit runs out or there's no internet, the offline voice takes over.")
+                }
             }
             Box(title: "General") {
                 Toggle("Open at login", isOn: Binding(get: { login }, set: setLogin)).tint(accent)
@@ -456,6 +513,15 @@ private struct SettingsView: View {
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 16)
+    }
+
+    private func saveGemini() {
+        let k = geminiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !k.isEmpty else { return }
+        Keychain.set(k, account: Keychain.gemini)
+        geminiKey = ""
+        geminiKeySaved = true
+        replacingGemini = false
     }
 
     private func setLogin(_ on: Bool) {

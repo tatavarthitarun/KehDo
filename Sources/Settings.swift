@@ -29,6 +29,25 @@ enum Settings {
         get { d.string(forKey: "cleanupModel") ?? "qwen/qwen3.8-27b" }
         set { d.set(newValue, forKey: "cleanupModel") }
     }
+    /// Read-aloud voice identifier; nil means Rishi (Indian English).
+    static var speechVoice: String? {
+        get { d.string(forKey: "speechVoice") }
+        set { d.set(newValue, forKey: "speechVoice") }
+    }
+    /// AVSpeechUtterance rate, 0...1; 0.5 is normal speed (shown as 1.0×).
+    static var speechRate: Float {
+        get { d.object(forKey: "speechRate") as? Float ?? 0.5 }
+        set { d.set(newValue, forKey: "speechRate") }
+    }
+    /// "gemini" (natural, online) or "apple" (offline). Apple is also the backup when Gemini can't answer.
+    static var speechEngine: String {
+        get { d.string(forKey: "speechEngine") ?? "gemini" }
+        set { d.set(newValue, forKey: "speechEngine") }
+    }
+    static var geminiVoice: String {
+        get { d.string(forKey: "geminiVoice") ?? "Puck" }
+        set { d.set(newValue, forKey: "geminiVoice") }
+    }
     static var onboarded: Bool {
         get { d.bool(forKey: "onboarded") }
         set { d.set(newValue, forKey: "onboarded") }

@@ -18,6 +18,7 @@ Download: https://github.com/tatavarthitarun/KehDo/releases/latest
 - **English and Hinglish.** Hindi written in Latin letters, mixed with English, stays in Latin letters. It is not translated and not converted to Devanagari.
 - **Cleanup, not just transcription.** Filler words (um, uh, matlab) go away, self-corrections are applied ("saat baje nahi nahi aath baje" becomes "8 baje"), spoken punctuation works ("comma", "full stop", "new line").
 - **Note mode.** Hold right Control instead and the cleaned text is appended to a daily Markdown file in a folder you choose, with nothing pasted.
+- **Read aloud (new in 1.1).** Select text anywhere and tap right Command, or tap right Control on a Windows keyboard. KehDo reads it in a natural voice. Tap again or press Esc to stop.
 - **Tiny and native.** A Swift menu-bar app. Your clipboard is restored after each paste.
 - **Free.** Speech-to-text and cleanup both run on Groq's free tier. You bring your own key.
 
@@ -71,13 +72,41 @@ Latest gate run (41 recorded clips plus 20 text-only cleanup cases):
 - **Turbo translated Hinglish into English.** The faster `whisper-large-v3-turbo` turned "kya scene hai" into "What is that?". Hinglish WER was 0.47. Switching to `whisper-large-v3` brought it to 0.18 on the same clips. The current gate run, with the full production prompt, measures 0.116.
 - **The first v2 gate failed.** Judge-flagged "added content" was 6.1%, over the 5% limit. A prompt fix brought it to 4.9%, and the gate passed.
 
+## Read aloud
+
+The reverse of dictation: select text, tap a key, listen.
+
+| Key | What it does |
+|---|---|
+| Tap right ⌘ | Read the selected text aloud |
+| Tap right Ctrl (under 0.35 s) | Same, for Windows keyboards without a right Win key. Holding right Ctrl still saves a note |
+| Tap again, or Esc | Stop reading |
+
+```mermaid
+flowchart LR
+    A[Tap right Cmd / Ctrl] --> B{Selected text?}
+    B -- Accessibility --> D[Text]
+    B -- no: send Cmd-C --> D
+    B -- no: copied in last 20 s --> D
+    D --> E[Gemini 3.8 Flash TTS]
+    E -- daily limit --> F[3.8 Flash-Lite → 3.1 Flash → 2.5 Flash]
+    E -- offline / all limits used --> G[Apple voice, on device]
+```
+
+- **Voice.** Google Gemini text-to-speech, which handles Indian English and Hinglish far better than the built-in voices. Pick any of 30 Gemini voices in Settings (default Puck). Audio is streamed and starts in under a second for most text.
+- **Free.** Add a free Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) in Settings → General → Read aloud. The free tier allows about 10 readings a day per model, so KehDo moves down a chain of four free models (around 40 readings a day) and skips a model until Google's reset time once it is used up.
+- **Offline backup.** With no key, no internet, or every model used up, an Apple voice on your Mac reads instead. You can choose that voice, or pick Apple as the main engine.
+- **Speed.** A slider from 0.6× to 1.4×, same pitch.
+- **Terminals.** Apps like Claude Code draw their own selection and copy it when you select. When there is no real selection, KehDo reads whatever was copied in the last 20 seconds. That also means you can press Cmd-C and then tap.
+
 ## Known limits
 
 - Whisper sometimes mishears Hindi words or writes Urdu-like spellings. The cleanup step cannot fix a word that was never heard correctly.
 - The Groq free tier has rate limits. Heavy use may be slowed down or fall back to the smaller cleanup model.
 - The release build is self-signed, not notarized by Apple.
 - Silence trimming is energy-based, so steady background noise can fool it.
-- Needs an internet connection. There is no offline mode yet.
+- Dictation needs an internet connection. There is no offline mode yet.
+- Gemini's free tier is small: about 10 readings a day per model. Heavy reading uses up all four models and then falls back to the more robotic Apple voice.
 
 ## Install
 
@@ -87,6 +116,7 @@ Latest gate run (41 recorded clips plus 20 text-only cleanup cases):
 4. Grant **Microphone**, **Accessibility** (to paste) and **Input Monitoring** (to hear the hotkey) when asked. The welcome window shows a checklist.
 5. Get a free API key at [console.groq.com](https://console.groq.com) and paste it into KehDo Settings. It is stored in the macOS Keychain.
 6. Click in any text field, hold right Option, speak, release.
+7. Optional, for read aloud: get a free Gemini key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and paste it into Settings → General → Read aloud. Without it, read aloud uses an Apple voice.
 
 Requires macOS 13 or later.
 
@@ -124,7 +154,8 @@ Without `--clips` the harness reads `harness/clips/`. It prints PASS/FAIL per ch
 - Audio is sent to Groq for transcription while you hold the key, and the transcript is sent to Groq for cleanup. See Groq's own policy for how they handle it.
 - KehDo stores no audio and no text. The only thing it writes is a timing log with lengths and milliseconds, never words.
 - The one exception is **Record evaluation clips**, which is off by default. When you turn it on, it saves audio and transcripts to the folder you chose, and only there, until you turn it off.
-- Your API key lives in the Keychain, not in files.
+- **Read aloud with Gemini sends the text you read to Google.** On the free tier Google may use it to improve its products, so don't read passwords or private notes with it. With the Apple engine nothing leaves your Mac.
+- Your API keys live in the Keychain, not in files.
 - Note mode writes only to the folder you choose.
 
 ## License

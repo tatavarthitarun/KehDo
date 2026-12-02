@@ -8,10 +8,20 @@ final class Hotkey {
 
     static let rightOption: Int64 = 61
     static let rightControl: Int64 = 62
+    static let rightCommand: Int64 = 54
+    static let escape: Int64 = 53
 
     var onStart: ((Mode) -> Void)?
     var onStop: ((Mode) -> Void)?
     var onCancel: (() -> Void)?
+    /// A quick tap of bare right Command: read the selection aloud (or stop if already reading).
+    var onSpeak: (() -> Void)?
+    var onEscape: (() -> Void)?
+
+    private var cmdDownAt: Date?
+    /// Right Ctrl starts a note on press; released this fast it was a tap, so read aloud instead.
+    private var ctrlDownAt: Date?
+    static let tapLimit: TimeInterval = 0.35
 
     private var tap: CFMachPort?
     private var active: Mode?
@@ -19,6 +29,7 @@ final class Hotkey {
     /// Needs Accessibility permission. Returns false if the tap could not be created.
     func start() -> Bool {
         let mask = (1 << CGEventType.flagsChanged.rawValue) | (1 << CGEventType.keyDown.rawValue)
+            | (1 << CGEventType.leftMouseDown.rawValue) | (1 << CGEventType.rightMouseDown.rawValue)
         let me = Unmanaged.passUnretained(self).toOpaque()
         guard let tap = CGEvent.tapCreate(
             tap: .cgSessionEventTap, place: .headInsertEventTap, options: .listenOnly,
@@ -41,7 +52,11 @@ final class Hotkey {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return
         }
+        if type == .leftMouseDown || type == .rightMouseDown { cmdDownAt = nil; ctrlDownAt = nil; return } // modifier-click is not a tap
         if type == .keyDown {
+            cmdDownAt = nil
+            ctrlDownAt = nil
+            if event.getIntegerValueField(.keyboardEventKeycode) == Hotkey.escape { onEscape?() }
             if active != nil { active = nil; onCancel?() }
             return
         }
@@ -50,10 +65,37 @@ final class Hotkey {
         if UserDefaults.standard.bool(forKey: "debugKeys") { Timings.log(["debug_keycode": code, "flags": flags.rawValue]) }
         switch code {
         case Hotkey.rightOption:
+            cmdDownAt = nil
+            ctrlDownAt = nil
             toggle(.paste, down: flags.contains(.maskAlternate))
         case Hotkey.rightControl:
-            toggle(.note, down: flags.contains(.maskControl))
+            cmdDownAt = nil
+            let down = flags.contains(.maskControl)
+            if down, active == nil {
+                ctrlDownAt = Date()
+            } else if !down, active == .note, let t = ctrlDownAt, Date().timeIntervalSince(t) < Hotkey.tapLimit {
+                // Windows keyboards often have no right Win (= Cmd) key, so a right Ctrl tap also reads aloud.
+                ctrlDownAt = nil
+                active = nil
+                onCancel?()
+                onSpeak?()
+                return
+            }
+            if !down { ctrlDownAt = nil }
+            toggle(.note, down: down)
+        case Hotkey.rightCommand:
+            // Only a short tap with no other key or modifier counts, so Cmd shortcuts keep working.
+            ctrlDownAt = nil
+            if flags.contains(.maskCommand) {
+                let others: CGEventFlags = [.maskShift, .maskControl, .maskAlternate]
+                cmdDownAt = flags.isDisjoint(with: others) && active == nil ? Date() : nil
+            } else if let t = cmdDownAt {
+                cmdDownAt = nil
+                if Date().timeIntervalSince(t) < 0.5 { onSpeak?() }
+            }
         default:
+            cmdDownAt = nil
+            ctrlDownAt = nil
             // Any other modifier joining in means this is a shortcut, not dictation.
             if active != nil { active = nil; onCancel?() }
         }

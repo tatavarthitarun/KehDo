@@ -13,6 +13,7 @@ enum Paster {
         pb.clearContents()
         pb.setString(text, forType: .string)
         let changeAfterOurs = pb.changeCount
+        ClipboardWatch.ownChange()
 
         let src = CGEventSource(stateID: .combinedSessionState)
         let v: CGKeyCode = 9
@@ -28,6 +29,7 @@ enum Paster {
             guard pb.changeCount == changeAfterOurs else { return } // user copied something meanwhile
             pb.clearContents()
             if !saved.isEmpty { pb.writeObjects(saved) }
+            ClipboardWatch.ownChange()
         }
     }
 }
@@ -61,26 +63,28 @@ enum NoteWriter {
 }
 
 enum Keychain {
-    static let service = "com.tatavarthitarun.KehDo", account = "groq-api-key"
-    private static var cached: String?
+    static let service = "com.tatavarthitarun.KehDo"
+    static let groq = "groq-api-key", gemini = "gemini-api-key"
+    private static var cached: [String: String] = [:]
 
-    static func get() -> String? {
-        if let cached { return cached }
+    static func get(_ account: String = groq) -> String? {
+        if let v = cached[account] { return v }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true]
         var out: AnyObject?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
-        cached = String(decoding: d, as: UTF8.self)
-        return cached
+        let v = String(decoding: d, as: UTF8.self)
+        cached[account] = v
+        return v
     }
 
-    static func set(_ key: String) {
+    static func set(_ key: String, account: String = groq) {
         let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                    kSecAttrAccount as String: account]
         SecItemDelete(base as CFDictionary)
         var add = base; add[kSecValueData as String] = Data(key.utf8)
         SecItemAdd(add as CFDictionary, nil)
-        cached = key
+        cached[account] = key
     }
 }
 
