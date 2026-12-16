@@ -271,6 +271,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hotkeyRetry: Timer?
 
     private var cleanItem: NSMenuItem?
+    private var retryItem: NSMenuItem?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         setIcon(recording: false)
@@ -464,7 +465,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func process(_ clip: (wav: Data, seconds: Double, rawSeconds: Double), mode: Hotkey.Mode,
-                         mic: [String: Any], released: Date) {
+                         mic: [String: Any], released: Date, retryOf: URL? = nil) {
         pill.showThinking()
         let useCleanup = Settings.cleanup
 
@@ -475,7 +476,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                       "stt_model": groq.sttModel].merging(mic) { a, _ in a }
             do {
                 let t0 = Date()
-                let raw = try await groq.transcribe(wav: clip.wav)
+                // Groq's free tier caps uploads at 25 MB; a clip over 10 min is sent in quiet-cut chunks.
+                let parts = Recorder.splitWav(clip.wav, maxSeconds: 600)
+                if parts.count > 1 { log["chunks"] = parts.count }
+                var pieces: [String] = []
+                for part in parts { pieces.append(try await groq.transcribe(wav: part)) }
+                let raw = pieces.filter { !$0.isEmpty }.joined(separator: " ")
                 log["stt_ms"] = ms(since: t0)
                 log["raw_chars"] = raw.count
                 var text = raw
@@ -506,9 +512,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     }
                 }
                 log["total_ms"] = ms(since: released)
+                if let retryOf { FailedClips.delete(retryOf); log["retried_ok"] = true }
             } catch {
                 log["error"] = error.localizedDescription
-                await MainActor.run { self.pill.showMessage(Self.shortMessage(for: error)) }
+                // Never lose audio: keep the full clip (a retry already has its file).
+                let saved = retryOf != nil || FailedClips.save(wav: clip.wav, mode: mode == .paste ? "paste" : "note") != nil
+                if saved { log["saved_failed"] = true }
+                await MainActor.run { self.pill.showMessage(Self.shortMessage(for: error, saved: saved)) }
             }
             Timings.log(log)
         }
@@ -519,14 +529,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func flash(_ text: String) { pill.showMessage(text) }
 
     /// Short pill text for a pipeline error; the full text still goes to the timings log.
-    private static func shortMessage(for error: Error) -> String {
+    private static func shortMessage(for error: Error, saved: Bool) -> String {
+        let hint = saved ? " · saved, retry from menu" : ""
         if let g = error as? GroqError {
-            if case .noKey = g { return "Add your Groq key" }
-            if g.isRateLimit { return "Rate limited, try again" }
-            return "Groq error, try again"
+            if case .noKey = g { return "Add your Groq key" + hint }
+            if g.isRateLimit { return "Rate limited" + hint }
+            return "Groq error" + hint
         }
-        if error is URLError { return "No connection" }
-        return "Something went wrong"
+        if error is URLError { return saved ? "Upload failed — saved, retry from menu" : "No connection" }
+        return "Something went wrong" + hint
     }
 
     private func fail(_ message: String) {
@@ -603,17 +614,40 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         eval.target = self
         m.addItem(eval)
         for (title, sel) in [("Open notes folder", #selector(openNotes)),
-                             ("Open timings log", #selector(openTimings))] {
+                             ("Open timings log", #selector(openTimings)),
+                             ("Open Failed Recordings Folder", #selector(openFailed))] {
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; m.addItem(i)
         }
+        let retry = NSMenuItem(title: "Retry Last Failed Recording", action: #selector(retryFailed), keyEquivalent: "")
+        retry.target = self
+        retry.isEnabled = FailedClips.newest != nil
+        m.addItem(retry)
+        retryItem = retry
         m.addItem(.separator())
         m.addItem(NSMenuItem(title: "Quit KehDo", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        m.autoenablesItems = false  // so the Retry item really greys out
         m.delegate = self
         status.menu = m
     }
 
     /// The Settings window can flip AI cleanup while the menu is closed.
-    func menuNeedsUpdate(_ menu: NSMenu) { cleanItem?.state = Settings.cleanup ? .on : .off }
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        cleanItem?.state = Settings.cleanup ? .on : .off
+        retryItem?.isEnabled = FailedClips.newest != nil
+    }
+
+    @objc private func retryFailed() {
+        guard recordingSince == nil, let url = FailedClips.newest,
+              let wav = try? Data(contentsOf: url), let s = Recorder.samples(fromWav: wav) else { return }
+        let secs = Double(s.count) / Recorder.sampleRate
+        let mode: Hotkey.Mode = FailedClips.mode(of: url) == "note" ? .note : .paste
+        process((wav, secs, secs), mode: mode, mic: ["retry": true], released: Date(), retryOf: url)
+    }
+
+    @objc private func openFailed() {
+        try? FileManager.default.createDirectory(at: FailedClips.folder, withIntermediateDirectories: true)
+        NSWorkspace.shared.open(FailedClips.folder)
+    }
 
     @objc private func openSettings() { WindowController.settings.show() }
 

@@ -28,6 +28,7 @@ Free Wispr Flow replacement for macOS: hold right Option, speak English or Hingl
 ## Traps
 - Gemini TTS models read any style instruction aloud and reject `systemInstruction` (400 "Developer instruction is not enabled"): send the text only.
 - Gemini TTS free tier = 10 requests/day per model; one reading must stay one request (chunks ≤2,500 chars).
+- Groq free tier caps uploads at 25 MB: clips over 10 min are chunked (`Recorder.splitWav`); failed clips are saved in `~/Library/Application Support/KehDo/failed` (menu: Retry Last Failed Recording).
 - A Keychain password prompt (after a rebuild) turns on secure input, which blocks every key tap until it is answered.
 - Xcode license must be accepted (`sudo xcodebuild -license accept`) or `swiftc` and `git` fail.
 - Ad-hoc signing changes the code hash every build, so macOS drops Accessibility/Input Monitoring. `build.sh` uses the `KehDo Dev` identity when present.

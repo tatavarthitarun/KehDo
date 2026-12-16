@@ -298,4 +298,57 @@ final class Recorder {
         s.withUnsafeBufferPointer { d.append(Data(buffer: $0)) }
         return d
     }
+
+    /// Splits a WAV written by `wav(_:)` into chunks of at most `maxSeconds` each, cutting at the
+    /// quietest 20 ms frame in the last `searchSeconds` before each boundary. A clip that fits comes back as is.
+    /// Groq's free tier rejects uploads over 25 MB; 10 min of 16 kHz Int16 is about 19 MB.
+    static func splitWav(_ input: Data, maxSeconds: Double, searchSeconds: Double = 5) -> [Data] {
+        guard let s = samples(fromWav: input) else { return [input] }
+        let maxN = Int(maxSeconds * sampleRate)
+        guard maxN > 0, s.count > maxN else { return [input] }
+        let frame = Int(sampleRate * 0.02)
+        let window = Int(searchSeconds * sampleRate)
+        var chunks: [Data] = []
+        var pos = 0
+        while s.count - pos > maxN {
+            let boundary = pos + maxN
+            var cut = boundary
+            let lo = max(pos, boundary - window)
+            var best = Double.infinity
+            var f = lo
+            while f + frame <= boundary {
+                var sum = 0.0
+                for i in f..<(f + frame) { let v = Double(s[i]); sum += v * v }
+                if sum <= best { best = sum; cut = f + frame / 2 }
+                f += frame
+            }
+            if cut <= pos { cut = boundary }
+            chunks.append(wav(Array(s[pos..<cut])))
+            pos = cut
+        }
+        chunks.append(wav(Array(s[pos...])))
+        return chunks
+    }
+
+    /// Reads the Int16 samples of a 16-bit mono PCM WAV by walking its chunks (so extra chunks are fine).
+    static func samples(fromWav d: Data) -> [Int16]? {
+        guard d.count >= 44, d.prefix(4) == Data("RIFF".utf8), d.dropFirst(8).prefix(4) == Data("WAVE".utf8) else { return nil }
+        func u32(_ o: Int) -> Int { Int(d[o]) | Int(d[o + 1]) << 8 | Int(d[o + 2]) << 16 | Int(d[o + 3]) << 24 }
+        var o = 12
+        while o + 8 <= d.count {
+            let id = String(decoding: d[o..<(o + 4)], as: UTF8.self)
+            let size = u32(o + 4)
+            if id == "data" {
+                let end = min(d.count, o + 8 + size)
+                let n = (end - (o + 8)) / 2
+                var out = [Int16](repeating: 0, count: n)
+                d.withUnsafeBytes { raw in
+                    for i in 0..<n { out[i] = Int16(littleEndian: raw.loadUnaligned(fromByteOffset: o + 8 + i * 2, as: Int16.self)) }
+                }
+                return out
+            }
+            o += 8 + size + (size & 1)
+        }
+        return nil
+    }
 }

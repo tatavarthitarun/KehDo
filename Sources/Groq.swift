@@ -31,7 +31,9 @@ final class Groq {
     // One shared session keeps the TLS connection alive between dictations.
     private let session: URLSession = {
         let c = URLSessionConfiguration.default
-        c.timeoutIntervalForRequest = 20
+        // Idle limit between bytes; each request sets its own deadline (size-aware for uploads).
+        c.timeoutIntervalForRequest = 120
+        c.timeoutIntervalForResource = 900
         c.httpMaximumConnectionsPerHost = 2
         return URLSession(configuration: c)
     }()
@@ -114,16 +116,21 @@ final class Groq {
     /// so each attempt gets a short deadline and the retry goes out on a brand-new connection.
     private func send(_ r: URLRequest, body: Data) async throws -> [String: Any] {
         var first = r
-        first.timeoutInterval = r.url!.path.hasSuffix("transcriptions") ? 6 : 3
+        // A 15 min clip is ~30 MB, so uploads get 6 s + 1 s per MB (retry 10 s + 1.5 s per MB).
+        let mb = Double(body.count) / 1_048_576
+        let isUpload = r.url!.path.hasSuffix("transcriptions")
+        first.timeoutInterval = isUpload ? 6 + mb : 3
         do {
             return try await send(first, body: body, via: session)
         } catch let e as URLError {
             retries += 1
             lastRetryReason = "\(e.code.rawValue)"
-            let fresh = URLSession(configuration: .ephemeral)
+            let freshConfig = URLSessionConfiguration.ephemeral
+            freshConfig.timeoutIntervalForResource = 900
+            let fresh = URLSession(configuration: freshConfig)
             defer { fresh.finishTasksAndInvalidate() }
             var second = r
-            second.timeoutInterval = 10
+            second.timeoutInterval = isUpload ? 10 + 1.5 * mb : 10
             return try await send(second, body: body, via: fresh)
         }
     }

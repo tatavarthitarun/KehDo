@@ -139,3 +139,47 @@ enum EvalClips {
         }
     }
 }
+
+/// Dictations whose upload failed, kept so the audio is never lost. Audio and mode only, no text.
+enum FailedClips {
+    static let maxKept = 5
+    static let folder: URL = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/Application Support/KehDo/failed")
+
+    static func save(wav: Data, mode: String) -> URL? {
+        let fm = FileManager.default
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let stamp = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let url = folder.appendingPathComponent("\(stamp).wav")
+            try wav.write(to: url)
+            try? JSONSerialization.data(withJSONObject: ["mode": mode]).write(to: sidecar(url))
+            prune()
+            return url
+        } catch { return nil }
+    }
+
+    static func sidecar(_ wav: URL) -> URL { wav.deletingPathExtension().appendingPathExtension("json") }
+
+    /// Newest first (timestamp names sort chronologically).
+    static func all() -> [URL] {
+        let files = (try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)) ?? []
+        return files.filter { $0.pathExtension == "wav" }.sorted { $0.lastPathComponent > $1.lastPathComponent }
+    }
+
+    static var newest: URL? { all().first }
+
+    static func mode(of wav: URL) -> String {
+        guard let d = try? Data(contentsOf: sidecar(wav)),
+              let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
+              let m = j["mode"] as? String else { return "paste" }
+        return m
+    }
+
+    static func delete(_ wav: URL) {
+        try? FileManager.default.removeItem(at: wav)
+        try? FileManager.default.removeItem(at: sidecar(wav))
+    }
+
+    private static func prune() { for old in all().dropFirst(maxKept) { delete(old) } }
+}
