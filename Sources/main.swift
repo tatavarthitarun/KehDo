@@ -51,7 +51,7 @@ final class Pill {
         panel.contentView = bg
 
         content.wantsLayer = true
-        content.autoresizingMask = [.minXMargin, .maxXMargin]
+        content.autoresizingMask = [] // layout() moves it: margins drift when the text is wider than the old pill
         bg.addSubview(content)
 
         barHost.wantsLayer = true
@@ -117,11 +117,11 @@ final class Pill {
         present(autoHide: nil)
     }
 
-    func showMessage(_ text: String) {
+    func showMessage(_ text: String, seconds: TimeInterval = 1.5) {
         stopLevels()
         setSymbol("exclamationmark.circle", color: .systemOrange)
         layout(.message, text: text)
-        present(autoHide: 1.5)
+        present(autoHide: seconds)
     }
 
     func hide() {
@@ -220,7 +220,7 @@ final class Pill {
         }
         width = max(Pill.height, width)
 
-        // Content is centered in the current width; its margins keep it centered while the panel animates.
+        // Content is centered in the current width; and moves with the panel as it animates.
         content.frame = NSRect(x: (bg.bounds.width - total) / 2, y: 0, width: total, height: h)
         let frame = targetFrame(width: width)
         if panel.isVisible && abs(panel.frame.width - width) > 0.5 {
@@ -228,6 +228,7 @@ final class Pill {
                 ctx.duration = 0.2
                 ctx.allowsImplicitAnimation = true
                 panel.animator().setFrame(frame, display: true)
+                content.animator().setFrameOrigin(NSPoint(x: (width - total) / 2, y: 0))
             }
         } else {
             panel.setFrame(frame, display: true)
@@ -453,11 +454,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             guard let clip = recorder.stop() else {
                 // Logged so a dead or wrong mic shows up as a pattern instead of failing silently.
                 Timings.log(["event": "no_speech", "peak_rms": Int(recorder.peakRMS),
-                             "input_format": recorder.inputFormat, "buffers": recorder.buffers, "raw_peak": Double(recorder.rawPeak)]
+                             "input_format": recorder.inputFormat, "buffers": recorder.buffers, "raw_peak": Double(recorder.rawPeak),
+                             "sent_silence": recorder.sentSilence]
                             .merging(mic) { a, _ in a })
                 let wokeLate = !recorder.hasAudio && recorder.isWarm
-                let message = wokeLate ? "Mic ready now, try again" : recorder.peakRMS < 50 ? "No sound from mic" : "Didn't catch that"
-                DispatchQueue.main.async { self.flash(message) }
+                let airPods = (mic["mic"] as? String)?.localizedCaseInsensitiveContains("AirPods") == true
+                let message = recorder.sentSilence
+                    ? (airPods ? "AirPods mic is sending silence, reconnect them" : "Mic is sending silence, check or reconnect it")
+                    : wokeLate ? "Mic ready now, try again" : recorder.peakRMS < 50 ? "No sound from mic" : "Didn't catch that"
+                let seconds = recorder.sentSilence ? 4 : 1.5 // longer: it tells the user what to do
+                DispatchQueue.main.async { self.flash(message, seconds: seconds) }
                 return
             }
             DispatchQueue.main.async { self.process(clip, mode: mode, mic: mic, released: released) }
@@ -526,7 +532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func ms(since d: Date) -> Int { Int(Date().timeIntervalSince(d) * 1000) }
 
-    private func flash(_ text: String) { pill.showMessage(text) }
+    private func flash(_ text: String, seconds: TimeInterval = 1.5) { pill.showMessage(text, seconds: seconds) }
 
     /// Short pill text for a pipeline error; the full text still goes to the timings log.
     private static func shortMessage(for error: Error, saved: Bool) -> String {

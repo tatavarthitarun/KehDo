@@ -24,6 +24,9 @@ final class Recorder {
     private(set) var inputFormat = ""
     private(set) var buffers = 0
     private(set) var rawPeak: Float = 0
+    /// The last recording was digital silence: buffers arrived, but nothing was in them. A stuck AirPods
+    /// link does this to every app, and only reconnecting the mic fixes it.
+    private(set) var sentSilence = false
     private var samples: [Int16] = []
     private let lock = NSLock()
     private var smoothedLevel = 0.0
@@ -130,11 +133,15 @@ final class Recorder {
               let converter = AVAudioConverter(from: monoFormat, to: outFormat) else {
             throw NSError(domain: "KehDo", code: 1, userInfo: [NSLocalizedDescriptionKey: "No audio converter for \(inFormat)"])
         }
+        let debugSilent = UserDefaults.standard.bool(forKey: "debugMicSilent")
         input.removeTap(onBus: 0)
         input.installTap(onBus: 0, bufferSize: 4096, format: inFormat) { [weak self] buffer, _ in
             guard let self else { return }
             self.lock.lock(); let on = self.capturing; self.lock.unlock()
             guard on else { return }
+            if debugSilent, let fc = buffer.floatChannelData {
+                for c in 0..<Int(buffer.format.channelCount) { fc[c].update(repeating: 0, count: Int(buffer.frameLength)) }
+            }
             if let fc = buffer.floatChannelData {
                 var p: Float = 0
                 for c in 0..<Int(buffer.format.channelCount) {
@@ -211,21 +218,26 @@ final class Recorder {
 
     /// Stops and returns the trimmed clip, or nil if it held no speech.
     func stop() -> (wav: Data, seconds: Double, rawSeconds: Double)? {
-        lock.lock(); capturing = false; let all = samples; let seen = buffers; lock.unlock()
-        // A warm engine that delivered nothing has lost its mic, so the next press starts fresh.
-        if engine.isRunning, warmDevice != AudioObjectID(kAudioObjectUnknown), !(warmStart && seen == 0) {
+        lock.lock(); capturing = false; let all = samples; let seen = buffers; let peak = rawPeak; lock.unlock()
+        let raw = Double(all.count) / Recorder.sampleRate
+        sentSilence = Recorder.isDigitalSilence(rawPeak: peak, seconds: raw)
+        // A warm engine that delivered nothing, or only zeros, has lost its mic, so the next press starts fresh.
+        if engine.isRunning, warmDevice != AudioObjectID(kAudioObjectUnknown), !(warmStart && seen == 0), !sentSilence {
             let item = DispatchWorkItem { [weak self] in self?.shutDown() }
             coolDown = item
             queue.asyncAfter(deadline: .now() + Recorder.keepWarmSeconds, execute: item)
         } else {
             shutDown()
         }
-        let raw = Double(all.count) / Recorder.sampleRate
         peakRMS = Recorder.peakRMS(all)
         guard let trimmed = Recorder.trimSilence(all) else { return nil }
         let secs = Double(trimmed.count) / Recorder.sampleRate
         return (Recorder.wav(trimmed), secs, raw)
     }
+
+    /// Even a quiet room has some noise, so a peak this low means no signal at all. (A stuck AirPods link
+    /// gave 0 or about 1e-42.) Under a second proves nothing: a waking Bluetooth mic starts with zeros.
+    static func isDigitalSilence(rawPeak: Float, seconds: Double) -> Bool { seconds >= 1 && rawPeak < 1e-6 }
 
     private func shutDown() {
         coolDown = nil
