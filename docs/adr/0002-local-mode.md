@@ -1,6 +1,6 @@
 # 0002 — Local mode: TinyASR and Gemma 4 inside the app
 
-Date: 2026-12-31 · Status: accepted, not yet released
+Date: 2026-12-31 · Status: accepted, released in 1.2.0
 
 ## Context
 

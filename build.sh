@@ -19,6 +19,13 @@ PRODUCTS=build/xcode/Build/Products/Release
 cp "$PRODUCTS/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
 cp -R "$PRODUCTS"/*.bundle "$APP/Contents/Resources/"   # Metal shaders and tokenizer data
 cp -R "$TINYASR/bundle" "$APP/Contents/Resources/tinyasr"
+
+# Licences of everything compiled in, as they require.
+( cd build/xcode/SourcePackages/checkouts
+  find . -maxdepth 6 -type f \( -iname 'LICENSE*' -o -iname 'NOTICE*' \) | sort | while read -r f; do
+    printf '\n===== %s =====\n\n' "${f#./}"; cat "$f"
+  done ) > "$APP/Contents/Resources/Third-Party-Licenses.txt"
+printf '\n===== Silero VAD =====\n\n' | cat - tools/licenses/silero-vad.txt >> "$APP/Contents/Resources/Third-Party-Licenses.txt"
 cp Info.plist "$APP/Contents/Info.plist"
 
 # App icon: drawn by tools/makeicon.swift, then sized into an .icns.
