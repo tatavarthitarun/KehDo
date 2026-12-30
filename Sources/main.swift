@@ -431,30 +431,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Speech to text on Groq or on this Mac, by mode.
-    private func transcribe(_ parts: [Data]) async throws -> (heard: Transcript, onDevice: Bool) {
+    /// `onDevice` means Groq is out of the picture for this dictation, so cleanup happens here too.
+    private func transcribe(_ parts: [Data]) async throws -> (heard: Transcript, model: String, onDevice: Bool) {
         func onMac() async throws -> Transcript {
             var all = Transcript(parts: [])
             for part in parts { all.parts += try await local.transcribe(wav: part).parts }
             return all
         }
-        if await MainActor.run(body: { useLocalOnly }) { return (try await onMac(), true) }
+        let localOnly = await MainActor.run { useLocalOnly }
+        if localOnly || groq.sttModel == Settings.onMac { return (try await onMac(), Settings.onMac, localOnly) }
         do {
             var pieces: [String] = []
             for part in parts { pieces.append(try await groq.transcribe(wav: part)) }
-            return (Transcript(whisper: pieces.filter { !$0.isEmpty }.joined(separator: " ")), false)
+            return (Transcript(whisper: pieces.filter { !$0.isEmpty }.joined(separator: " ")), groq.sttModel, false)
         } catch where Settings.mode == .auto && error.groqUnavailable {
-            await MainActor.run {
-                skipGroqUntil = Date().addingTimeInterval(300)
-                if Settings.cleanup { local.warmCleanup() }
-            }
-            return (try await onMac(), true)
+            await MainActor.run { groqFailed() }
+            return (try await onMac(), Settings.onMac, true)
         }
+    }
+
+    private func groqFailed() {
+        skipGroqUntil = Date().addingTimeInterval(300)
+        if Settings.cleanup { local.warmCleanup() }
     }
 
     private func clean(_ heard: Transcript, onDevice: Bool) async throws -> (text: String, model: String) {
         if !onDevice {
-            do { return (try await groq.cleanup(heard.text, heard.parts.first?.language ?? .hindi), groq.lastCleanupModel) }
-            catch where Settings.mode == .auto && error.groqUnavailable {}
+            do { return (try await groq.cleanup(heard), groq.lastCleanupModel) }
+            catch where Settings.mode == .auto && error.groqUnavailable { await MainActor.run { groqFailed() } }
         }
         return (try await local.cleanup(heard), Local.cleanupModel)
     }
@@ -529,9 +533,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 // Groq's free tier caps uploads at 25 MB; a clip over 10 min is sent in quiet-cut chunks.
                 let parts = Recorder.splitWav(clip.wav, maxSeconds: 600)
                 if parts.count > 1 { log["chunks"] = parts.count }
-                let (heard, onDevice) = try await transcribe(parts)
+                let (heard, sttModel, onDevice) = try await transcribe(parts)
                 let raw = heard.text
-                log["stt_model"] = onDevice ? "tinyasr" : groq.sttModel
+                log["stt_model"] = sttModel
                 log["stt_ms"] = ms(since: t0)
                 var note = onDevice ? " · Local" : ""
                 log["raw_chars"] = raw.count
@@ -543,10 +547,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                         text = cleaned
                         log["cleanup_ms"] = ms(since: t1)
                         log["cleanup_model"] = model
+                        if model == Local.cleanupModel { note = " · Local" }
                     } catch {
                         // Fallback: raw transcript is better than nothing.
                         log["cleanup_error"] = String(error.localizedDescription.prefix(160))
-                        if onDevice { note += ", not cleaned" }
+                        note += onDevice ? ", not cleaned" : " · not cleaned"
                     }
                 }
                 log["out_chars"] = text.count

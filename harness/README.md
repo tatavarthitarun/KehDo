@@ -28,7 +28,7 @@ python3 harness/run.py --draft-expected     # propose expected text for natural 
 python3 harness/run.py --accept-drafts      # copy reviewed drafts into script.tsv
 ```
 Configs: `turbo+qwen`, `turbo-noprompt+qwen`, `v3+qwen`, `turbo+gptoss20b`, `turbo-raw`, `prod`.
-`prod` mirrors the app: `whisper-large-v3`, STT prompt + your vocabulary (read from the app's defaults, 600-char cap),
+`prod` mirrors the Groq Whisper option: `whisper-large-v3`, STT prompt + your vocabulary (read from the app's defaults, 600-char cap),
 cleanup prompt + vocabulary, `qwen/qwen3.8-27b` falling back to `openai/gpt-oss-20b` on 429/5xx (`cleanup_model` in results
 shows who answered). It is not in the default set to spare rate limits.
 

@@ -22,6 +22,8 @@ Groq's free tier allows 100 Whisper requests a day and needs internet. When eith
 
 - Language is a setting: Hindi + English (default), Telugu + English, or Auto. Each speech model hears the other Indian language as nonsense, so Auto splits at pauses and picks one per phrase with TinyASR's detector (16 of 16 joined test recordings right). Hindi and Telugu inside one sentence cannot work this way. Telugu script is turned into Roman letters by rule (`Sources/Telugu.swift`), because the cleanup model misspelled words when it did this itself. Hindi stays with the model: its spelling drops vowels that rules cannot predict well.
 
+- Listening and cleaning are chosen separately. TinyASR with Groq cleanup keeps the voice on the Mac, needs no Whisper quota and no 5 GB model; Whisper stays available because it hears technical English better.
+
 ## Consequences
 
 - KehDo now needs macOS 14 and Apple silicon.

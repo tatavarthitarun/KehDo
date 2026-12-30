@@ -1,6 +1,6 @@
 <h1 align="center">क कह दो · KehDo</h1>
 
-<p align="center"><b>Hold a key, say it in English or Hinglish, let go. Clean text lands in whatever app you are using.</b><br>
+<p align="center"><b>Hold a key, say it in English, Hindi or Telugu, let go. Clean text lands in whatever app you are using.</b><br>
 A free, native macOS alternative to Wispr Flow. "keh do" is Hindi for "just say it".</p>
 
 <p align="center">
@@ -15,12 +15,13 @@ Download: https://github.com/tatavarthitarun/KehDo/releases/latest
 ## What it does
 
 - **Hold right Option (Alt), speak, release.** The cleaned text is pasted into the focused app: editor, browser, chat, anything with a text field.
-- **English and Hinglish.** Hindi written in Latin letters, mixed with English, stays in Latin letters. It is not translated and not converted to Devanagari.
+- **English, Hindi and Telugu, mixed.** Hindi and Telugu come out in Latin letters, the way people type them on WhatsApp, and are not translated. With Language set to Auto, pause for about a second when you switch between Hindi and Telugu.
+- **Your voice stays on your Mac.** Speech-to-text runs inside the app. Cleanup runs on Groq's free tier, or on your Mac with no account and no internet.
 - **Cleanup, not just transcription.** Filler words (um, uh, matlab) go away, self-corrections are applied ("saat baje nahi nahi aath baje" becomes "8 baje"), spoken punctuation works ("comma", "full stop", "new line").
 - **Note mode.** Hold right Control instead and the cleaned text is appended to a daily Markdown file in a folder you choose, with nothing pasted.
 - **Read aloud (new in 1.1).** Select text anywhere and tap right Command, or tap right Control on a Windows keyboard. KehDo reads it in a natural voice. Tap again or press Esc to stop.
-- **Tiny and native.** A Swift menu-bar app. Your clipboard is restored after each paste.
-- **Free.** Speech-to-text and cleanup both run on Groq's free tier. You bring your own key.
+- **Native.** A Swift menu-bar app. Your clipboard is restored after each paste.
+- **Free.** No subscription. Online cleanup uses your own free Groq key.
 
 ## How it works
 
@@ -28,16 +29,16 @@ Download: https://github.com/tatavarthitarun/KehDo/releases/latest
 flowchart LR
     A[Hold right Option] --> B[Record 16 kHz mono]
     B --> C[VAD trim silence]
-    C --> D[Groq Whisper large-v3]
-    D --> E[LLM cleanup]
+    C --> D[TinyASR on your Mac]
+    D --> E[Cleanup on Groq or on your Mac]
     E --> F[Paste, restore clipboard]
 ```
 
 1. A system event tap watches for the bare right Option key (right Control for note mode).
 2. Audio is captured with `AVAudioEngine` and converted to 16 kHz mono.
 3. A simple energy-based voice activity check trims leading and trailing silence.
-4. `whisper-large-v3` on Groq transcribes it. Your custom vocabulary is passed as a hint.
-5. `qwen/qwen3.8-27b` cleans the transcript. If it is rate-limited or over capacity, `openai/gpt-oss-20b` answers instead.
+4. [TinyASR](https://github.com/dkaraush/tinyasr) transcribes it inside the app. Your custom vocabulary is passed as a hint. Groq's `whisper-large-v3` is an option in Settings.
+5. A language model cleans the transcript: `qwen/qwen3.8-27b` on Groq (`openai/gpt-oss-20b` when that is busy), or Gemma 4 E4B on your Mac.
 6. The text is put on the clipboard, Cmd-V is sent, and your previous clipboard contents are put back.
 
 ## Evals
@@ -101,11 +102,13 @@ flowchart LR
 
 ## Known limits
 
-- Whisper sometimes mishears Hindi words or writes Urdu-like spellings. The cleanup step cannot fix a word that was never heard correctly.
-- The Groq free tier has rate limits. Heavy use may be slowed down or fall back to the smaller cleanup model.
+- Speech-to-text on the Mac sometimes mishears technical English ("build link" as "building"). Groq Whisper is better at it. The cleanup step cannot fix a word that was never heard correctly.
+- The Groq free tier has daily limits per model. In Auto mode your Mac takes over when they run out.
+- Hindi and Telugu words inside the same sentence are not supported.
+- English words inside a Telugu sentence are sometimes spelled by sound.
 - The release build is self-signed, not notarized by Apple.
 - Silence trimming is energy-based, so steady background noise can fool it.
-- Dictation needs an internet connection. There is no offline mode yet.
+- Cleanup on the Mac needs a 5.4 GB download and about 5 GB of free memory while you dictate.
 - Gemini's free tier is small: about 10 readings a day per model. Heavy reading uses up all four models and then falls back to the more robotic Apple voice.
 
 ## Install
@@ -114,21 +117,27 @@ flowchart LR
 2. Move `KehDo.app` to `/Applications`.
 3. First launch: the build is self-signed, so Gatekeeper will complain. Right-click the app and choose **Open**, then confirm.
 4. Grant **Microphone**, **Accessibility** (to paste) and **Input Monitoring** (to hear the hotkey) when asked. The welcome window shows a checklist.
-5. Get a free API key at [console.groq.com](https://console.groq.com) and paste it into KehDo Settings. It is stored in the macOS Keychain.
+5. Choose where text cleanup runs. The welcome window walks you through either one, and you can change it later in Settings → Models.
+   - **Online, with a free Groq key:**
+     1. Open [console.groq.com/keys](https://console.groq.com/keys) and sign in or make a free account.
+     2. Click **Create API Key**, give it any name and create it.
+     3. Copy the key straight away, because Groq shows it only once. It starts with `gsk_`.
+     4. Paste it into KehDo and press **Save**. KehDo checks that it works and keeps it in the macOS Keychain.
+   - **On this Mac, no account:** press **Download cleanup model** (5.4 GB).
 6. Click in any text field, hold right Option, speak, release.
 7. Optional, for read aloud: get a free Gemini key at [aistudio.google.com/apikey](https://aistudio.google.com/apikey) and paste it into Settings → General → Read aloud. Without it, read aloud uses an Apple voice.
 
-Requires macOS 13 or later.
+Requires macOS 14 or later and a Mac with Apple silicon.
 
 ## Build from source
 
-Needs the Xcode command-line tools.
+Needs Xcode, [Rust](https://rustup.rs) and Apple's Metal Toolchain (`xcodebuild -downloadComponent MetalToolchain`).
 
 ```
 ./build.sh install
 ```
 
-This compiles with `swiftc`, signs the app, copies it to `/Applications` and launches it. `./build.sh` alone builds `build/KehDo.app` without installing.
+The first run also fetches and builds TinyASR and takes several minutes. It compiles with `xcodebuild`, signs the app, copies it to `/Applications` and launches it. `./build.sh` alone builds `build/KehDo.app` without installing.
 
 ## Run the evals on your own voice
 
@@ -151,9 +160,11 @@ Without `--clips` the harness reads `harness/clips/`. It prints PASS/FAIL per ch
 
 ## Privacy
 
-- Audio is sent to Groq for transcription while you hold the key, and the transcript is sent to Groq for cleanup. See Groq's own policy for how they handle it.
-- KehDo stores no audio and no text. The only thing it writes is a timing log with lengths and milliseconds, never words.
-- The one exception is **Record evaluation clips**, which is off by default. When you turn it on, it saves audio and transcripts to the folder you chose, and only there, until you turn it off.
+- Speech-to-text runs on your Mac. Audio goes to Groq only if you choose Groq Whisper in Settings.
+- With online cleanup, the transcript is sent to Groq. See Groq's own policy for how they handle it. In Local mode nothing is sent.
+- KehDo keeps a timing log with lengths and milliseconds, never words.
+- If a dictation fails, its audio is saved on your Mac so you can retry it (the newest five).
+- **Record evaluation clips** is off by default. When you turn it on, it saves audio and transcripts to the folder you chose, and only there, until you turn it off.
 - **Read aloud with Gemini sends the text you read to Google.** On the free tier Google may use it to improve its products, so don't read passwords or private notes with it. With the Apple engine nothing leaves your Mac.
 - Your API keys live in the Keychain, not in files.
 - Note mode writes only to the folder you choose.

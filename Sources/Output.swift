@@ -76,6 +76,8 @@ enum Keychain {
     private static var cached: [String: String] = [:]
 
     static func get(_ account: String = groq) -> String? {
+        // Shows the app as a new user sees it: `defaults write com.tatavarthitarun.KehDo debugNoKey -bool true`.
+        if UserDefaults.standard.bool(forKey: "debugNoKey") { return nil }
         if let v = cached[account] { return v }
         let q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
                                 kSecAttrAccount as String: account, kSecReturnData as String: true]

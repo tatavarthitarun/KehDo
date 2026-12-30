@@ -60,6 +60,18 @@ final class Groq {
         session.dataTask(with: r).resume()
     }
 
+    /// Nil when Groq accepts the key, else what to tell the user. Lists models, so it costs none of the daily quota.
+    static func problem(with key: String) async -> String? {
+        var r = URLRequest(url: base.appendingPathComponent("models"), timeoutInterval: 10)
+        r.setValue("Bearer \(key)", forHTTPHeaderField: "Authorization")
+        guard let (_, resp) = try? await URLSession.shared.data(for: r) else { return "Could not reach Groq. Check your internet and try again." }
+        switch (resp as? HTTPURLResponse)?.statusCode ?? 0 {
+        case 200, 429: return nil
+        case 401, 403: return "Groq did not accept this key. Copy the whole key, starting with gsk_, or create a new one."
+        case let code: return "Groq answered with an error (\(code)). Try again in a minute."
+        }
+    }
+
     func transcribe(wav: Data) async throws -> String {
         guard let key = apiKey() else { throw GroqError.noKey }
         let boundary = "kehdo-\(UUID().uuidString)"
@@ -93,16 +105,18 @@ final class Groq {
     var fallbackCleanup = (model: "openai/gpt-oss-20b", reasoning: "low")
     private(set) var lastCleanupModel = ""
 
-    func cleanup(_ transcript: String, _ language: Transcript.Language) async throws -> String {
+    /// One request even when the languages are mixed: the free tier counts requests.
+    func cleanup(_ heard: Transcript) async throws -> String {
+        let transcript = heard.text, system = Prompts.system(Set(heard.parts.map(\.language)))
         do {
-            return try await cleanup(transcript, language, model: cleanupModel, reasoning: cleanupReasoning)
+            return try await cleanup(transcript, system, model: cleanupModel, reasoning: cleanupReasoning)
         } catch let e as GroqError {
             guard case .http(let code, _) = e, code == 429 || code >= 500 else { throw e }
-            return try await cleanup(transcript, language, model: fallbackCleanup.model, reasoning: fallbackCleanup.reasoning)
+            return try await cleanup(transcript, system, model: fallbackCleanup.model, reasoning: fallbackCleanup.reasoning)
         }
     }
 
-    private func cleanup(_ transcript: String, _ language: Transcript.Language, model: String, reasoning: String) async throws -> String {
+    private func cleanup(_ transcript: String, _ system: String, model: String, reasoning: String) async throws -> String {
         guard let key = apiKey() else { throw GroqError.noKey }
         lastCleanupModel = model
         let payload: [String: Any] = [
@@ -110,7 +124,7 @@ final class Groq {
             "temperature": 0,
             "reasoning_effort": reasoning,
             "messages": [
-                ["role": "system", "content": Prompts.system(language)],
+                ["role": "system", "content": system],
                 ["role": "user", "content": "<transcript>\n\(transcript)\n</transcript>"],
             ],
         ]
@@ -189,6 +203,17 @@ enum Prompts {
     """
 
     static func system(_ language: Transcript.Language) -> String { withVocabulary(language == .telugu ? cleanupTelugu : cleanup) }
+
+    static func system(_ languages: Set<Transcript.Language>) -> String {
+        guard languages.count > 1 else { return system(languages.first ?? .hindi) }
+        return withVocabulary(cleanup + """
+
+
+            Some sentences are Telugu, already in Roman letters. Copy Telugu words exactly as spelled and never translate them. \
+            English words inside them may be spelled by sound: give those their normal English spelling ("aaphees" is "office"). \
+            In Telugu, "kaadu kaadu" is a correction cue like "nahi nahi". Leave Telugu number words as they are.
+            """)
+    }
 
     /// The same rules for Telugu. Keep the two in step. No example with a number result: the small model copied it into
     /// other sentences ("enimidi gantalaki" became "3 gantalaki").

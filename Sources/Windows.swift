@@ -25,7 +25,6 @@ final class PermissionStatus: ObservableObject {
     @Published var keySaved = false
     private var timer: Timer?
 
-    var allGranted: Bool { keySaved && mic && accessibility && inputMonitoring }
 
     func refresh() {
         mic = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
@@ -71,6 +70,7 @@ final class WindowController {
     func show() {
         if window == nil {
             let host = NSHostingController(rootView: view)
+            if size == nil { host.sizingOptions = [.preferredContentSize] }  // the window follows its content
             let w = NSWindow(contentViewController: host)
             w.title = title
             w.styleMask = [.titled, .closable, .miniaturizable]
@@ -149,21 +149,78 @@ private struct Hint: View {
 private struct KeyEntry: View {
     @ObservedObject var status = PermissionStatus.shared
     let prominent: Bool
+    var saved: () -> Void = {}
     @State private var key = ""
+    @State private var checking = false
+    @State private var problem: String?
     var body: some View {
-        HStack {
-            SecureField("gsk_…", text: $key).textFieldStyle(.roundedBorder).onSubmit(save)
-            if prominent { Button("Save", action: save).buttonStyle(AccentButtonStyle()).disabled(trimmed.isEmpty) }
-            else { Button("Save", action: save).buttonStyle(.bordered).disabled(trimmed.isEmpty) }
-            Link("Get a free key", destination: URL(string: "https://console.groq.com/keys")!).font(.system(size: 11))
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 4) {
+                Text("1. Open")
+                Link("console.groq.com/keys", destination: URL(string: "https://console.groq.com/keys")!)
+                Text("and sign in or make a free account.")
+            }
+            Text("2. Click Create API Key, give it any name, such as KehDo, and create it.")
+            Text("3. Copy the key straight away, because Groq shows it only once. It starts with gsk_.")
+            Text("4. Paste it here:")
+            HStack {
+                SecureField("gsk_…", text: $key).textFieldStyle(.roundedBorder).onSubmit(save)
+                if prominent { Button(label, action: save).buttonStyle(AccentButtonStyle()).disabled(blocked) }
+                else { Button(label, action: save).buttonStyle(.bordered).disabled(blocked) }
+            }
+            if let problem { Text(problem).font(.system(size: 11)).foregroundColor(.orange) }
+            Hint("The key is kept in your Mac's Keychain. Never share it with anyone.")
+        }
+        .font(.system(size: 12))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+    private var label: String { checking ? "Checking…" : "Save" }
+    private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var blocked: Bool { trimmed.isEmpty || checking }
+    private func save() {
+        guard !blocked else { return }
+        let entered = trimmed
+        checking = true
+        problem = nil
+        Task { @MainActor in
+            problem = await Groq.problem(with: entered)
+            checking = false
+            guard problem == nil else { return }
+            Keychain.set(entered)
+            key = ""
+            status.refresh()
+            saved()
         }
     }
-    private var trimmed: String { key.trimmingCharacters(in: .whitespacesAndNewlines) }
-    private func save() {
-        guard !trimmed.isEmpty else { return }
-        Keychain.set(trimmed)
-        key = ""
-        status.refresh()
+}
+
+/// Download, progress and state of the on-device cleanup model.
+private struct LocalCleanup: View {
+    @ObservedObject private var gemma = GemmaDownload.shared
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) { content }
+    }
+    @ViewBuilder private var content: some View {
+        let size = ByteCountFormatter.string(fromByteCount: GemmaFiles.totalBytes, countStyle: .file)
+        if let f = gemma.fraction {
+            HStack {
+                ProgressView(value: f).tint(accent)
+                Text("\(Int(f * 100))%").font(.system(size: 12).monospacedDigit()).frame(width: 40)
+                Button("Cancel") { gemma.cancel() }
+            }
+            Hint("Downloading the cleanup model (\(size)). You can close this window.")
+        } else if gemma.ready {
+            HStack {
+                Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                Text("Local cleanup is ready").font(.system(size: 13))
+                Spacer()
+                Button("Delete model") { gemma.delete() }
+            }
+            Hint("Uses about 5 GB of memory while you dictate on this Mac and frees it after \(Local.idleMinutes) idle minutes. When memory is short, KehDo pastes the raw text.")
+        } else {
+            Button("Download cleanup model (\(size))") { gemma.start() }.buttonStyle(AccentButtonStyle())
+            Hint(gemma.error ?? "Until it is downloaded, text from this Mac is pasted raw: filler words stay and Hindi comes out in Devanagari.")
+        }
     }
 }
 
@@ -216,11 +273,16 @@ private struct ChecklistRow<Trailing: View, Extra: View>: View {
 
 private struct WelcomeView: View {
     @ObservedObject var s = PermissionStatus.shared
+    @ObservedObject private var gemma = GemmaDownload.shared
     @State private var tryText = ""
+    @State private var onMac = Settings.mode == .local
 
-    /// The first unfinished step; "done" once the key and all three permissions are in place.
+    /// A running download counts: the user can finish the other steps meanwhile.
+    private var cleanupDone: Bool { onMac ? gemma.ready || gemma.fraction != nil : s.keySaved }
+
+    /// The first unfinished step; "done" once cleanup and all three permissions are in place.
     private var firstOpen: String {
-        if !s.keySaved { return "key" }
+        if !cleanupDone { return "cleanup" }
         if !s.mic { return "mic" }
         if !s.accessibility { return "ax" }
         if !s.inputMonitoring { return "im" }
@@ -257,10 +319,18 @@ private struct WelcomeView: View {
             .background(ink)
 
             VStack(alignment: .leading, spacing: 0) {
-                ChecklistRow(state: state("key", done: s.keySaved), title: "Groq key") {
-                    if s.keySaved { Text("Saved in Keychain").font(.system(size: 12)).foregroundColor(.secondary) }
+                ChecklistRow(state: state("cleanup", done: cleanupDone), title: "Text cleanup") {
+                    Picker("", selection: Binding(get: { onMac }, set: { onMac = $0; Settings.mode = $0 ? .local : .online })) {
+                        Text("Online, free Groq key").tag(false)
+                        Text("On this Mac, no account").tag(true)
+                    }.pickerStyle(.segmented).labelsHidden().fixedSize()
                 } extra: {
-                    if !s.keySaved { KeyEntry(prominent: firstOpen == "key") }
+                    VStack(alignment: .leading, spacing: 8) {
+                        Hint("KehDo hears your voice on this Mac. A second step removes filler words and fixes punctuation: choose where that runs.")
+                        if onMac { LocalCleanup() }
+                        else if s.keySaved { Text("Groq key saved in your Keychain").font(.system(size: 12)).foregroundColor(.secondary) }
+                        else { KeyEntry(prominent: firstOpen == "cleanup") }
+                    }
                 }
                 Divider()
                 ChecklistRow(state: state("mic", done: s.mic), title: "Microphone") {
@@ -286,7 +356,7 @@ private struct WelcomeView: View {
                 Hint("Click here, hold right Alt and say hello. Hold right Ctrl to save a note.").padding(.top, 6)
 
                 HStack {
-                    Hint("Audio goes to Groq only while you hold the key. Nothing is stored.")
+                    Hint(onMac ? "Everything stays on this Mac." : "Your voice stays on this Mac. Only the text goes to Groq.")
                     Spacer()
                     if allDone {
                         Button("Done", action: finish).buttonStyle(AccentButtonStyle()).keyboardShortcut(.defaultAction)
@@ -329,7 +399,6 @@ private struct SettingsView: View {
     @State private var vocab = Settings.vocabulary
     @State private var mode = Settings.mode
     @State private var language = Settings.language
-    @ObservedObject private var gemma = GemmaDownload.shared
     @State private var stt = Settings.sttModel
     @State private var cleanupModel = Settings.cleanupModel
     @State private var voice = Speaker.voice(Settings.speechVoice)?.identifier ?? ""
@@ -483,20 +552,22 @@ private struct SettingsView: View {
                     ForEach(Settings.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.labelsHidden()
                 switch mode {
-                case .online: Hint("Audio and text go to Groq. Nothing is loaded on this Mac.")
+                case .online: Hint("Groq cleans up the text, and also hears your voice unless you change Speech-to-text below.")
                 case .auto: Hint("Uses Groq. With no internet or no Groq quota left, this Mac takes over.")
                 case .local: Hint("Dictation never leaves this Mac. Read aloud has its own engine setting.")
                 }
                 if mode != .online {
-                    localCleanup
+                    LocalCleanup()
                 }
             }
-            Box(title: "Groq speech-to-text") {
+            Box(title: "Speech-to-text") {
                 Picker("", selection: Binding(get: { stt }, set: { stt = $0; Settings.sttModel = $0 })) {
-                    Text("whisper-large-v3 (best for Hinglish)").tag("whisper-large-v3")
-                    Text("whisper-large-v3-turbo (faster, may translate Hindi to English)").tag("whisper-large-v3-turbo")
+                    Text("On this Mac (fast, private, also Telugu)").tag(Settings.onMac)
+                    Text("Groq whisper-large-v3 (best for technical English)").tag("whisper-large-v3")
+                    Text("Groq whisper-large-v3-turbo (faster, may translate Hindi to English)").tag("whisper-large-v3-turbo")
                 }.labelsHidden()
-                Hint("Turns your voice into raw text. The turbo model is quicker but can turn Hindi into English.")
+                Hint(stt == Settings.onMac ? "Your voice stays on this Mac. Only the text goes to Groq for cleanup, or nothing at all in Local mode."
+                     : "Your voice goes to Groq, which allows 100 dictations a day for free. Local mode always listens on this Mac.")
             }
             Box(title: "Groq cleanup") {
                 Picker("", selection: Binding(get: { cleanupModel }, set: { cleanupModel = $0; Settings.cleanupModel = $0 })) {
@@ -508,29 +579,6 @@ private struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private var localCleanup: some View {
-        let size = ByteCountFormatter.string(fromByteCount: GemmaFiles.totalBytes, countStyle: .file)
-        if let f = gemma.fraction {
-            HStack {
-                ProgressView(value: f).tint(accent)
-                Text("\(Int(f * 100))%").font(.system(size: 12).monospacedDigit()).frame(width: 40)
-                Button("Cancel") { gemma.cancel() }
-            }
-            Hint("Downloading the cleanup model (\(size)). You can close this window.")
-        } else if gemma.ready {
-            HStack {
-                Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
-                Text("Local cleanup is ready").font(.system(size: 13))
-                Spacer()
-                Button("Delete model") { gemma.delete() }
-            }
-            Hint("Uses about 5 GB of memory while you dictate on this Mac and frees it after \(Local.idleMinutes) idle minutes. When memory is short, KehDo pastes the raw text.")
-        } else {
-            Button("Download cleanup model (\(size))") { gemma.start() }.buttonStyle(AccentButtonStyle())
-            Hint(gemma.error ?? "Until it is downloaded, text from this Mac is pasted raw: filler words stay and Hindi comes out in Devanagari.")
-        }
-    }
-
     private var permissions: some View {
         VStack(alignment: .leading, spacing: 20) {
             Box(title: "Permissions") { PermissionRows() }
@@ -538,7 +586,8 @@ private struct SettingsView: View {
                 StatusRow(title: s.keySaved ? "Key saved in your Keychain" : "No key saved", ok: s.keySaved,
                           button: "Add key…", prominent: false) { replacingKey = true }
                 if s.keySaved && !replacingKey { Button("Replace key…") { replacingKey = true } }
-                if replacingKey { KeyEntry(prominent: false) }
+                if replacingKey { KeyEntry(prominent: false) { replacingKey = false } }
+                if !s.keySaved { Hint("Only needed for online cleanup or Groq Whisper. Local mode works without it.") }
             }
         }
     }
@@ -555,7 +604,7 @@ private struct SettingsView: View {
             Link("github.com/tatavarthitarun/KehDo", destination: URL(string: "https://github.com/tatavarthitarun/KehDo")!)
                 .font(.system(size: 13))
             Text("Built with heart. Rise with purpose. ❤️🎈").font(.system(size: 13)).padding(.top, 8)
-            Hint("Audio goes to Groq only while you hold the key, and never in Local mode. It is saved to disk only if a dictation fails, so you can retry it.").multilineTextAlignment(.center)
+            Hint("Your voice stays on this Mac unless you choose Groq Whisper. Audio is saved to disk only if a dictation fails, so you can retry it.").multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 16)

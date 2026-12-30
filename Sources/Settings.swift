@@ -51,8 +51,10 @@ enum Settings {
         get { d.string(forKey: "language").flatMap(Language.init) ?? .hindi }
         set { d.set(newValue.rawValue, forKey: "language") }
     }
+    /// `sttModel` value for speech-to-text on this Mac; any other value is a Groq model.
+    static let onMac = "tinyasr"
     static var sttModel: String {
-        get { d.string(forKey: "sttModel") ?? "whisper-large-v3" }
+        get { d.string(forKey: "sttModel") ?? onMac }
         set { d.set(newValue, forKey: "sttModel") }
     }
     static var cleanupModel: String {
