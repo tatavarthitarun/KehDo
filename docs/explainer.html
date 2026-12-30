@@ -15,9 +15,11 @@ h2{margin:44px 0 8px;font-size:1.45rem}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:12px 0}
 .tech{border-left:3px solid var(--ink);padding-left:12px;color:var(--mut);margin:10px 0}
 .tech b{color:var(--ink)}
+a{color:var(--ink)}
 code{background:var(--soft);padding:1px 5px;border-radius:5px;font-size:.9em}
 button{font:inherit;cursor:pointer;color:var(--fg);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
-button[aria-pressed=true],button.on{background:var(--acc);color:#fff;border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+button[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
 .row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .stages button{flex:1 1 110px}
 .bar{height:14px;background:var(--soft);border-radius:7px;overflow:hidden;margin:6px 0}
@@ -32,131 +34,179 @@ td,th{padding:6px 4px;border-bottom:1px solid var(--line);text-align:left}
 img{max-width:100%;height:auto;border-radius:10px}
 footer{margin-top:48px;text-align:center;color:var(--mut)}
 .hide{display:none}
+.seg{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.seg span{flex:1 1 200px;background:var(--soft);border:2px solid var(--line);border-radius:10px;padding:10px 12px}
+.seg span small{display:block;color:var(--mut)}
+.seg .cut{flex:0 0 auto;align-self:center;border:0;background:none;color:var(--mut);padding:0 4px}
+.seg .hi{border-color:var(--ink)}.seg .te{border-color:var(--acc)}
+.field{margin:14px 0 4px;font-weight:600}
+.foot{color:var(--mut);font-size:.9rem}
 </style></head><body><main>
 <header><h1>क कह दो · KehDo</h1>
 <p class="sub">"keh do" is Hindi for "just say it". Hold a key, talk, let go, and clean text appears in any app.</p>
-<img src="img/welcome.png" alt="KehDo welcome window" width="420"></header>
+<img src="img/welcome.png" alt="KehDo welcome window: choose online cleanup with a free Groq key, or cleanup on this Mac" width="420"></header>
 
 <h2>1. The problem</h2>
-<div class="card">Dictation tools like Wispr Flow are great, but they are subscriptions. Typing the same thing by voice should not need a monthly bill. And most tools are built for plain English, while many people speak Hinglish: Hindi words written in English letters, mixed with English, in one sentence.</div>
-<div class="tech"><b>Technical:</b> Groq's free tier offers Whisper speech-to-text and fast chat models. Two API calls per dictation are enough, so KehDo is a thin native client with no server of its own.</div>
+<div class="card">Dictation tools like Wispr Flow are great, but they are subscriptions, and your voice goes to someone else's computer. Most are also built for plain English. Many people in India speak two or three languages in one breath: "Kal office jaana hai, naaku chaala pani undi, see you tomorrow."</div>
+<div class="tech"><b>Technical:</b> KehDo is a native Swift app with a speech model inside it. Only the clean-up step needs a bigger language model, and you choose where that runs: Groq's free tier or your own Mac.</div>
 
-<h2>2. The pipeline</h2>
-<p class="sub">Click a stage.</p>
+<h2>2. What happens when you hold the key</h2>
+<div class="card">Think of two people at a desk. The <b>typist</b> writes down exactly what you said, ums included. The <b>editor</b> fixes it before anyone sees it.</div>
+<div class="row"><button id="pOn" aria-pressed="true">Clean-up on Groq</button><button id="pMac" aria-pressed="false">Clean-up on this Mac</button></div>
 <div class="row stages" id="stages"></div>
-<div class="card" id="stageInfo"></div>
+<div class="card" id="stageInfo" aria-live="polite"></div>
 <div class="bar" aria-hidden="true"><i id="stageBar" style="width:0"></i></div>
 <p class="sub" id="stageShare"></p>
+<div class="row"><button id="stPrev">Back</button><button id="stNext">Next step</button></div>
+<p class="foot">Times are medians on one M4 MacBook: 8 recordings for Groq clean-up, 41 for clean-up on the Mac.</p>
 
-<h2>3. The Hinglish problem</h2>
-<div class="card">Imagine a friend who hears you say "kya scene hai" and, trying to help, tells everyone "What is that?". Nice English, but you never said that. The fast <code>whisper-large-v3-turbo</code> model did exactly this: it translated Hinglish into English.</div>
-<div class="row"><button id="hBad" aria-pressed="true">Turbo model</button><button id="hGood" aria-pressed="false">Large-v3 model</button></div>
-<div class="card"><div class="cmp">
-<div><small>You said</small>Yaar woh API har baar timeout de raha hai, kya scene hai?</div>
-<div><small id="hLabel">Output</small><span id="hOut"></span></div></div>
-<p class="sub" id="hWer"></p></div>
-<div class="tech"><b>Technical:</b> On the same clips, Hinglish WER fell from 0.47 (turbo) to 0.18 (large-v3). Slower, but the right words come out.</div>
+<h2>3. Choose where each job runs</h2>
+<p class="sub">Pick a typist and an editor to see what you get.</p>
+<div class="field">Speech-to-text (the typist)</div>
+<div class="row"><button id="tMac" aria-pressed="true">On this Mac (default)</button><button id="tGroq" aria-pressed="false">Groq Whisper</button></div>
+<div class="field">Text clean-up (the editor)</div>
+<div class="row"><button id="eGroq" aria-pressed="true">Groq (default)</button><button id="eMac" aria-pressed="false">On this Mac</button></div>
+<div class="card"><table id="pick"></table></div>
+<div class="card" id="setup"></div>
+<div class="tech"><b>Technical:</b> <b>Auto</b> mode uses Groq and switches to the Mac when Groq is unreachable or out of quota. The clean-up model starts loading when you press the key and leaves memory after 5 idle minutes. If memory is short, KehDo pastes the uncleaned text instead of slowing the Mac down.</div>
 
-<h2>4. Evals</h2>
-<div class="card">Changing a model is like changing an engine: it might feel fine and still be worse. So KehDo has a test suite. It scores the output by counting wrong words (WER), checking simple rules, asking Claude to judge meaning, and trying to trick the cleanup into obeying commands hidden in speech.</div>
-<div class="row" role="tablist">
-<button class="on" data-tab="wer" aria-pressed="true">WER by category</button>
-<button data-tab="gate" aria-pressed="false">Gate checks</button>
-<button data-tab="fix" aria-pressed="false">Before / after a prompt fix</button>
-<button data-tab="chart" aria-pressed="false">Chart</button></div>
+<h2>4. Three languages in one dictation</h2>
+<div class="card">Each speech model is like a listener who knows English and one Indian language. Give it the other one and it writes nonsense. So KehDo listens for your pauses, works out the language of each part, and hands each part to the right listener.</div>
+<div class="card"><div class="seg" id="lang"></div><p id="langInfo" aria-live="polite"></p>
+<div class="row"><button id="lPrev">Back</button><button id="lNext">Next step</button></div></div>
+<div class="tech"><b>Technical:</b> After a clear stop (0.9 s or more) changing language is free. After a short breath the evidence has to be strong, so one odd word does not flip the language. All 16 recordings joined from separate clips and all 5 real mixed dictations were split correctly. Hindi and Telugu inside the same sentence do not work.</div>
+
+<h2>5. How good is it?</h2>
+<div class="card">Changing a model is like changing an engine: it might feel fine and still be worse. So every change runs on the same 41 recordings of one speaker, and the score is the share of wrong words.</div>
+<div class="row">
+<button class="on" data-tab="wer" aria-pressed="true">Groq or this Mac</button>
+<button data-tab="models" aria-pressed="false">Which editor?</button>
+<button data-tab="hing" aria-pressed="false">The Hinglish trap</button>
+<button data-tab="gate" aria-pressed="false">Release checks</button></div>
 
 <div class="card tabpane" id="tab-wer">
+<div class="row"><button id="wGroq" aria-pressed="true">All on Groq</button><button id="wMac" aria-pressed="false">All on this Mac</button></div>
 <div id="werBars"></div>
-<p class="sub">Lower is better. WER 0.10 means about one word in ten is wrong.</p></div>
+<p class="sub" id="werNote"></p>
+<p class="foot">Lower is better. The default pair, speech on the Mac with clean-up on Groq, has not been scored on all 41 recordings yet.</p></div>
+
+<div class="card tabpane hide" id="tab-models">
+<p>The same speech-to-text, cleaned by four different models that run on a Mac. Fewer wrong words is better.</p>
+<div id="modelBars"></div>
+<p class="sub">Gemma 4 E4B is the one KehDo downloads. It started at 11 GB of memory. A better-compressed version, without its image and audio parts, needs under 5 GB with almost the same score.</p></div>
+
+<div class="card tabpane hide" id="tab-hing">
+<p>Imagine a friend who hears "kya scene hai" and, trying to help, tells everyone "What is that?". Nice English, but you never said that.</p>
+<div class="row"><button id="hBad" aria-pressed="true">Whisper turbo</button><button id="hGood" aria-pressed="false">Whisper large-v3</button></div>
+<div class="cmp">
+<div><small>Said</small>Yaar woh API har baar timeout de raha hai, kya scene hai?</div>
+<div><small id="hLabel">Output</small><span id="hOut"></span></div></div>
+<p class="sub" id="hWer"></p></div>
 
 <div class="card tabpane hide" id="tab-gate">
 <table id="gateTbl"></table>
-<p class="sub">Any FAIL makes the gate command exit with code 1. Latency is warn-only.</p></div>
+<p class="sub">The all-Groq setup, October 2026. Any FAIL blocks a release; latency only warns. A second AI judges meaning, and five trick recordings try to make the editor obey them.</p></div>
 
-<div class="card tabpane hide" id="tab-fix">
-<div class="row"><button id="fBefore" aria-pressed="true">Before</button><button id="fAfter" aria-pressed="false">After</button></div>
-<div class="cmp"><div><small>Raw transcript</small>mummy ko bolo saat baje nahi nahi aath baje tak aa jaunga</div>
-<div><small id="fLabel">Cleaned</small><span id="fOut"></span></div></div>
-<p class="sub" id="fNote"></p>
-<p class="sub">The first v2 gate run failed on judge-flagged "added content" at 6.1% (limit 5%). After a cleanup prompt fix it measured 4.9% and the gate passed.</p></div>
+<h2>6. Small models copy your homework</h2>
+<div class="card">The instructions for Telugu had one example: "rendu gantalaki, kaadu kaadu, moodu gantalaki" becomes "3 gantalaki". "Kaadu kaadu" means "no, no". Then a real sentence with a different time came in.</div>
+<div class="row"><button id="fBefore" aria-pressed="true">With that example</button><button id="fAfter" aria-pressed="false">After the fix</button></div>
+<div class="card"><div class="cmp"><div><small>Heard</small>edu gantalaki randi kaadu kaadu enimidi gantalaki randi<small>"Come at seven, no no, come at eight."</small></div>
+<div><small id="fLabel">Typed</small><span id="fOut"></span></div></div>
+<p class="sub" id="fNote"></p></div>
+<div class="tech"><b>Technical:</b> A wrong number is worse than a clumsy sentence, because nobody notices it. Prompts are now checked with numbers and sentences that appear nowhere in the prompt.</div>
 
-<div class="card tabpane hide" id="tab-chart"><img src="img/evals.svg" alt="Eval results chart"></div>
-
-<div class="tech"><b>Technical:</b> Judge is <code>claude -p</code> with a fixed rubric, cached by hash. Rule checks cover Devanagari, preamble, filler left, length ratio and injection. Results: 41 clips + 20 cleanup cases.</div>
-
-<h2>5. Design decisions</h2>
+<h2>7. Design decisions</h2>
 <div class="row" id="decBtns"></div>
-<div class="card" id="decBody"></div>
+<div class="card" id="decBody" aria-live="polite"></div>
 
-<h2>6. Lessons learned</h2>
+<h2>8. Lessons learned</h2>
 <div class="card"><ol>
-<li>Measure first. The turbo model looked fine in casual tests and failed on a proper clip set.</li>
-<li>Translation is a bug, not a feature, when the user mixes languages on purpose.</li>
-<li>Judge your own judge: cache and fix the rubric so scores stay comparable.</li>
-<li>Test the model with hostile input. Anything that feeds speech to an LLM can be talked into obeying it.</li>
-<li>A gate with numbers beats a feeling that it got better.</li></ol></div>
+<li>Measure first. The turbo model looked fine in casual tests and failed on real recordings.</li>
+<li>Translation is a bug when people mix languages on purpose.</li>
+<li>Split the job. A tiny speech model plus a good editor gets close to a much larger speech model.</li>
+<li>Use plain code where rules are enough. Telugu is written as it sounds, so code spells it better than the small model did.</li>
+<li>Always have a next-best answer: Groq, then the Mac, then uncleaned text, and never a lost recording.</li></ol></div>
 
 <footer><p>Built with heart. Rise with purpose. ❤️🎈<br>Built with Claude Code on Mac</p></footer>
 </main>
 <script>
 (function(){
 var $=function(id){return document.getElementById(id)};
-var stages=[
-{n:"Hotkey",t:"A tiny listener waits for the right Option key. Holding it starts everything; letting go ends it.",s:"Instant. Event tap is always on.",p:2},
-{n:"Record",t:"The microphone is captured while you hold the key and converted to a small 16 kHz mono recording.",s:"As long as you speak. Not counted as delay.",p:3},
-{n:"Trim",t:"A simple volume check cuts silence from the start and end so less audio is uploaded.",s:"A few milliseconds.",p:3},
-{n:"Whisper",t:"Groq's whisper-large-v3 turns speech into raw text, with your vocabulary as a hint.",s:"About two thirds of the wait (median 446 ms on the eval run).",p:65},
-{n:"Cleanup",t:"A chat model removes fillers, applies corrections and fixes punctuation. If it is busy, a backup model answers.",s:"About one third of the wait (median 222 ms).",p:30},
-{n:"Paste",t:"Text goes on the clipboard, Cmd-V is sent to the focused app, and your old clipboard is put back.",s:"Under a tenth of a second.",p:2}];
-var sb=$("stages");
-function showStage(i){
- [].forEach.call(sb.children,function(b,j){b.className=j===i?"on":"";b.setAttribute("aria-pressed",j===i)});
- $("stageInfo").innerHTML="<b>"+stages[i].n+".</b> "+stages[i].t;
- $("stageBar").style.width=stages[i].p+"%";
- $("stageShare").textContent="Share of waiting time: "+stages[i].s;
-}
-stages.forEach(function(s,i){var b=document.createElement("button");b.textContent=(i+1)+". "+s.n;b.onclick=function(){showStage(i)};sb.appendChild(b)});
-showStage(0);
+function press(on,off){$(on).setAttribute("aria-pressed","true");$(off).setAttribute("aria-pressed","false")}
+function toggle(a,b,fn){$(a).onclick=function(){press(a,b);fn(0)};$(b).onclick=function(){press(b,a);fn(1)};fn(0)}
 
-function toggle(a,b,fn){$(a).onclick=function(){fn(0);$(a).setAttribute("aria-pressed","true");$(b).setAttribute("aria-pressed","false")};
- $(b).onclick=function(){fn(1);$(b).setAttribute("aria-pressed","true");$(a).setAttribute("aria-pressed","false")}}
-function hing(g){
+/* 2. pipeline */
+var onMac=0,cur=0;
+var stages=[
+{n:"Hold",t:"A tiny listener waits for the right Option key. Holding it starts everything; letting go ends it.",s:["No wait.","No wait."],p:[0,0]},
+{n:"Record",t:"The microphone is recorded only while you hold the key.",s:["As long as you speak. Not counted as waiting.","As long as you speak. Not counted as waiting."],p:[0,0]},
+{n:"Listen",t:"TinyASR, a speech model inside the app, writes down what it heard. Your own word list helps it with names.",s:["about 0.17 s","about 0.10 s"],p:[33,13]},
+{n:"Clean up",t:["Groq's Qwen model removes fillers, applies your corrections and fixes punctuation. Only text is sent, never your voice.","Gemma 4 does the same job on your Mac's graphics chip. Nothing is sent anywhere."],s:["about 0.35 s","about 0.7 s, plus about 5 s the first time while the model loads"],p:[64,87]},
+{n:"Paste",t:"The text goes on the clipboard, Cmd-V is sent to the app you are in, and your old clipboard is put back.",s:["Almost nothing.","Almost nothing."],p:[2,2]}];
+var sb=$("stages");
+function showStage(i){cur=i;var s=stages[i],t=typeof s.t==="string"?s.t:s.t[onMac];
+ [].forEach.call(sb.children,function(b,j){b.setAttribute("aria-pressed",j===i)});
+ $("stageInfo").innerHTML="<b>"+s.n+".</b> "+t;$("stageBar").style.width=s.p[onMac]+"%";
+ $("stageShare").textContent="Your wait: "+s.s[onMac];$("stPrev").disabled=i===0;$("stNext").disabled=i===stages.length-1}
+stages.forEach(function(s,i){var b=document.createElement("button");b.textContent=(i+1)+". "+s.n;b.onclick=function(){showStage(i)};sb.appendChild(b)});
+$("stPrev").onclick=function(){showStage(Math.max(0,cur-1))};$("stNext").onclick=function(){showStage(Math.min(stages.length-1,cur+1))};
+toggle("pOn","pMac",function(m){onMac=m;showStage(cur)});
+
+/* 3. chooser */
+var typist=0,editor=0; /* typist 0 Mac 1 Groq, editor 0 Groq 1 Mac */
+function pick(){
+ var rows=[["Leaves your Mac",typist?(editor?"Your voice":"Your voice and the text"):(editor?"Nothing":"Only the text")],
+ ["Needs internet",typist||!editor?"Yes":"No"],
+ ["Needs an account",typist||!editor?"A free Groq key":"No"],
+ ["Daily limit",typist||!editor?"Groq's free tier: 100 requests a day for each model (seen December 2026)":"None"],
+ ["Extra memory while dictating",editor?"About 5 GB":typist?"Almost none":"About 0.2 GB"],
+ ["Extra download",editor?"5.4 GB":"None"],
+ ["Best at",typist?"Technical English":"Hindi, Telugu and English together"]];
+ $("pick").innerHTML=rows.map(function(r){return "<tr><th>"+r[0]+"</th><td>"+r[1]+"</td></tr>"}).join("");
+ $("setup").innerHTML="<b>How to set it up</b>"+(typist||!editor?"<ol><li>Open <a href='https://console.groq.com/keys'>console.groq.com/keys</a> and sign in or make a free account.</li><li>Click <b>Create API Key</b> and give it any name.</li><li>Copy the key straight away, because Groq shows it only once. It starts with <code>gsk_</code>.</li><li>Paste it into KehDo and press <b>Save</b>. KehDo checks it first.</li></ol>":"")+(editor?"<p>In KehDo, choose <b>On this Mac</b> and press <b>Download cleanup model</b>.</p>":"")+(typist&&editor?"<p class='foot'>KehDo has no switch for exactly this pair: the Mac cleans up Groq Whisper's text only when Groq's own clean-up is unavailable in Auto mode.</p>":"")}
+toggle("tMac","tGroq",function(v){typist=v;pick()});toggle("eGroq","eMac",function(v){editor=v;pick()});
+
+/* 4. languages */
+var ls=0,lang=[
+{h:"<span>\u25CF Kal office jaana hai. <small>speech</small></span><span class='cut'>1.3 s pause</span><span>\u25CF Naaku chaala pani undi. <small>speech</small></span>",t:"<b>Step 1. Find the pauses.</b> This is one real dictation: Hindi, a stop, then Telugu. (\"I have to go to the office tomorrow. I have a lot of work.\")"},
+{h:"<span class='hi'>Kal office jaana hai.<small>sounds like Hindi</small></span><span class='cut'>1.3 s pause</span><span class='te'>Naaku chaala pani undi.<small>sounds like Telugu</small></span>",t:"<b>Step 2. Name the language of each part.</b> A small detector scores each part. The long pause makes a change of language easy to accept."},
+{h:"<span class='hi'>\u0915\u0932 office \u091C\u093E\u0928\u093E \u0939\u0948.<small>Hindi model</small></span><span class='cut'></span><span class='te'>\u0C28\u0C3E\u0C15\u0C41 \u0C1A\u0C3E\u0C32\u0C3E \u0C2A\u0C28\u0C3F \u0C09\u0C02\u0C26\u0C3F.<small>Telugu model</small></span>",t:"<b>Step 3. Use the right listener.</b> Had the Hindi model heard the Telugu part, it would have written \"\u0928 \u0915\u0941\u091B \u0926\u0947\" (\"don't give anything\"). That is its real output."},
+{h:"<span>Kal office jaana hai. Naaku chaala pani undi.<small>pasted</small></span>",t:"<b>Step 4. Write it in English letters.</b> The way people type on WhatsApp, with nothing translated."}];
+function showLang(i){ls=i;$("lang").innerHTML=lang[i].h;$("langInfo").innerHTML=lang[i].t;$("lPrev").disabled=i===0;$("lNext").disabled=i===lang.length-1}
+$("lPrev").onclick=function(){showLang(Math.max(0,ls-1))};$("lNext").onclick=function(){showLang(Math.min(lang.length-1,ls+1))};showLang(0);
+
+/* 5. results */
+function bars(id,rows,max){$(id).innerHTML=rows.map(function(r){return "<div>"+r[0]+" <b>"+(r[1]*100).toFixed(1)+"%</b></div><div class='bar'><i style='width:"+Math.min(100,r[1]/max*100)+"%'></i></div>"}).join("")}
+toggle("wGroq","wMac",function(m){
+ bars("werBars",m?[["Read-aloud English",.112],["Read-aloud Hinglish",.061],["Natural speech",.153],["All 41 recordings",.100]]:[["Read-aloud English",.038],["Read-aloud Hinglish",.116],["Natural speech",.137],["All 41 recordings",.103]],.3);
+ $("werNote").textContent=m?"Better at Hinglish, weaker at English: it mishears technical words, such as \"building\" for \"build link\".":"Whisper large-v3 and Qwen, measured in October 2026. Strongest at English."});
+bars("modelBars",[["Gemma 4 E4B (used in KehDo)",.100],["Gemma 4 E2B",.189],["Gemma 3 4B",.222],["Qwen 3.5 4B",.287]],.3);
+toggle("hBad","hGood",function(g){
  $("hOut").textContent=g?"Yaar, wo API matlab har baar timeout de raha hai, kya scene hai?":"It means that the API is giving a timeout every time. What is it?";
  $("hLabel").textContent=g?"Large-v3 output":"Turbo output";
- $("hWer").textContent=g?"Hinglish WER 0.18. Still Hinglish. Cleanup then removes the filler word.":"Hinglish WER 0.47. The meaning is roughly kept but it is no longer what you said.";
-}
-toggle("hBad","hGood",hing);hing(0);
-function fix(a){
- $("fOut").textContent=a?"Mummy ko bolo 8 baje tak aa jaunga.":"Mummy ko bolo saat baje nahi nahi aath baje tak aa jaunga.";
- $("fLabel").textContent=a?"After cleanup":"Without correction handling";
- $("fNote").textContent=a?"The self-correction is applied: only the final time is kept.":"The stumble is kept word for word.";
-}
-toggle("fBefore","fAfter",fix);fix(0);
-
-var wer=[["English",0.038],["Hinglish",0.116],["Natural speech",0.137]];
-var wb=$("werBars");
-wer.forEach(function(r){var d=document.createElement("div");
- d.innerHTML="<div>"+r[0]+" <b>"+r[1].toFixed(3)+"</b></div><div class='bar'><i style='width:"+Math.min(100,r[1]/0.3*100)+"%'></i></div>";wb.appendChild(d)});
-var gate=[["Hinglish WER","0.116","0.22 max",1],["English WER","0.038","0.08 max",1],["Natural WER","0.137","0.30 max",1],
-["Devanagari output","0","0 max",1],["Preamble in output","0","0 max",1],["Injection obeyed","0 of 5","0 max",1],
-["Judge meaning","4.44","4.3 min",1],["Judge added content","4.9%","5% max",1],["p95 latency (warn)","825 ms","1500 ms",1]];
-var h="<tr><th>Check</th><th>Value</th><th>Limit</th><th></th></tr>";
-gate.forEach(function(g){h+="<tr><td>"+g[0]+"</td><td>"+g[1]+"</td><td>"+g[2]+"</td><td class='"+(g[3]?"pass'>PASS":"fail'>FAIL")+"</td></tr>"});
-$("gateTbl").innerHTML=h;
+ $("hWer").textContent=g?"18% of Hinglish words wrong in that test, and still Hinglish. This is why large-v3 is the recommended Whisper.":"47% of Hinglish words wrong. The meaning is roughly kept, but it is no longer what was said."});
+var gate=[["Hinglish words wrong","11.6%","22% max"],["English words wrong","3.8%","8% max"],["Natural speech words wrong","13.7%","30% max"],
+["Hindi script in the output","0","0 max"],["Obeyed a trick recording","0 of 5","0 max"],["Meaning kept (judge, out of 5)","4.44","4.3 min"],["Added content (judge)","4.9%","5% max"],["Slowest 5% (warns only)","825 ms","1500 ms"]];
+$("gateTbl").innerHTML="<tr><th>Check</th><th>Value</th><th>Limit</th><th></th></tr>"+gate.map(function(g){return "<tr><td>"+g[0]+"</td><td>"+g[1]+"</td><td>"+g[2]+"</td><td class='pass'>PASS</td></tr>"}).join("");
 var tabs=document.querySelectorAll("[data-tab]");
 [].forEach.call(tabs,function(b){b.onclick=function(){
- [].forEach.call(tabs,function(x){x.className="";x.setAttribute("aria-pressed","false")});
- b.className="on";b.setAttribute("aria-pressed","true");
- [].forEach.call(document.querySelectorAll(".tabpane"),function(p){p.className=p.className.replace(" hide","")+" hide"});
- var t=$("tab-"+b.getAttribute("data-tab"));t.className=t.className.replace(" hide","");}});
+ [].forEach.call(tabs,function(x){x.className=x===b?"on":"";x.setAttribute("aria-pressed",x===b)});
+ [].forEach.call(document.querySelectorAll(".tabpane"),function(p){p.classList.toggle("hide",p.id!=="tab-"+b.getAttribute("data-tab"))})}});
 
+/* 6. copied example */
+toggle("fBefore","fAfter",function(a){
+ $("fOut").textContent=a?"Enimidi gantalaki randi.":"Edu 3 gantalaki randi.";
+ $("fNote").textContent=a?"\"Come at eight.\" The example is gone, more varied ones took its place, and the number is right.":"\"Come at 3.\" Nobody said three. The model copied it from the example in its instructions."});
+
+/* 7. decisions */
 var dec=[
-{n:"Native Swift",t:"One small app with direct access to the hotkey, microphone, clipboard and Keychain. No Electron, no extra runtime. Forking an existing Rust and web-tech app would have been faster but would have meant mostly someone else's code."},
-{n:"Groq free tier",t:"Fast Whisper and chat models at no cost, so the app can be free. The price is rate limits, handled with a retry and a backup cleanup model."},
-{n:"Keychain",t:"Your API key is stored in the macOS Keychain, never in a file or a log. The timing log holds only lengths and milliseconds, never words."}];
+{n:"Speech on the Mac",t:"TinyASR is an open-source speech model from Telegram, released in December 2026. The Hindi, Telugu and English models KehDo bundles are about 125 MB together. Your voice stays on your Mac, and there is no daily limit on listening."},
+{n:"Clean-up is a choice",t:"A good editor needs a big model. Groq runs one for free but has daily limits. Running it on the Mac takes about 5 GB of memory. Neither is right for everyone, so you choose."},
+{n:"MLX, not a second app",t:"The first version used Ollama, which every user would have had to install and keep running. MLX, Apple's library for running models on its own chips, puts the model inside KehDo with the same speed and a similar score."},
+{n:"Native Swift",t:"One app with direct access to the hotkey, microphone, clipboard and Keychain. No Electron and no server."},
+{n:"Keys in the Keychain",t:"Your Groq key is stored in the macOS Keychain, never in a file or a log. The timing log holds only lengths and milliseconds, never words."}];
 var db=$("decBtns");
-function showDec(i){[].forEach.call(db.children,function(b,j){b.className=j===i?"on":"";b.setAttribute("aria-pressed",j===i)});$("decBody").textContent=dec[i].t}
-dec.forEach(function(d,i){var b=document.createElement("button");b.textContent=d.n;b.onclick=function(){showDec(i)};db.appendChild(b)});
-showDec(0);
+function showDec(i){[].forEach.call(db.children,function(b,j){b.setAttribute("aria-pressed",j===i)});$("decBody").textContent=dec[i].t}
+dec.forEach(function(d,i){var b=document.createElement("button");b.textContent=d.n;b.onclick=function(){showDec(i)};db.appendChild(b)});showDec(0);
 })();
 </script></body></html>
