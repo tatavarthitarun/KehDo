@@ -18,6 +18,7 @@ python3 harness/run.py --configs turbo+qwen,turbo-raw
 python3 harness/run.py --dry-run            # no network, outputs = expected (pipeline check)
 python3 harness/run.py --selftest           # unit checks (WER, rules, vocab prompt, gate, judge parsing)
 python3 harness/run.py --configs prod --limit 3   # first 3 clips only
+python3 harness/run.py --configs local      # the built app's Local mode, uses no Groq quota
 python3 harness/run.py --cleanup-only       # cleanup_cases.tsv (no audio), one run per cleanup model
 python3 harness/run.py --configs prod --judge     # + Claude judge scores
 python3 harness/run.py --gate --clips ~/my-clips   # clips from another folder

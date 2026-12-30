@@ -21,6 +21,36 @@ enum Settings {
         get { d.string(forKey: "vocabulary") ?? "" }
         set { d.set(newValue, forKey: "vocabulary") }
     }
+    /// Where dictation runs. Auto uses Groq and switches to this Mac when Groq is unreachable or out of quota.
+    enum Mode: String, CaseIterable {
+        case online, auto, local
+        var title: String {
+            switch self {
+            case .online: return "Online (Groq)"
+            case .auto: return "Auto (Groq, then this Mac)"
+            case .local: return "Local (this Mac only)"
+            }
+        }
+    }
+    static var mode: Mode {
+        get { d.string(forKey: "mode").flatMap(Mode.init) ?? .online }
+        set { d.set(newValue.rawValue, forKey: "mode") }
+    }
+    /// The language spoken alongside English. A speech model hears the other one as nonsense, so Auto picks one per phrase.
+    enum Language: String, CaseIterable {
+        case hindi, telugu, auto
+        var title: String {
+            switch self {
+            case .hindi: return "Hindi + English"
+            case .telugu: return "Telugu + English"
+            case .auto: return "Auto (Hindi, Telugu, English)"
+            }
+        }
+    }
+    static var language: Language {
+        get { d.string(forKey: "language").flatMap(Language.init) ?? .hindi }
+        set { d.set(newValue.rawValue, forKey: "language") }
+    }
     static var sttModel: String {
         get { d.string(forKey: "sttModel") ?? "whisper-large-v3" }
         set { d.set(newValue, forKey: "sttModel") }

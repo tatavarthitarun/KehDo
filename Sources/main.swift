@@ -266,6 +266,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let hotkey = Hotkey()
     private let recorder = Recorder()
     private let groq = Groq(apiKey: { Keychain.get() })
+    private let local = Local()
     private let pill = Pill()
     private let speaker = Speaker()
     private var recordingSince: Date?
@@ -273,6 +274,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private var cleanItem: NSMenuItem?
     private var retryItem: NSMenuItem?
+    private var modeItems: [NSMenuItem] = []
+    private var languageItems: [NSMenuItem] = []
 
     func applicationDidFinishLaunching(_ note: Notification) {
         setIcon(recording: false)
@@ -306,7 +309,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             UserDefaults.standard.set(true, forKey: "loginItemSet")
             buildMenu()
         }
-        if !Settings.onboarded || Keychain.get() == nil || !AXIsProcessTrusted() || !CGPreflightListenEventAccess() {
+        if !Settings.onboarded || (Keychain.get() == nil && Settings.mode != .local) || !AXIsProcessTrusted() || !CGPreflightListenEventAccess() {
             DispatchQueue.main.async { WindowController.welcome.show() }
         }
     }
@@ -402,7 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 startFailed = false
                 try recorder.start()
                 startBlockMs = ms(since: pressed)
-                DispatchQueue.main.async { self.groq.warm() }
+                DispatchQueue.main.async { self.warmModels() }
             } catch {
                 startFailed = true
                 Timings.log(["event": "mic_error", "error": String(error.localizedDescription.prefix(160))])
@@ -413,6 +416,47 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 }
             }
         }
+    }
+
+    /// After Groq fails in Auto mode, skip it for a while instead of waiting for the same error on every dictation.
+    private var skipGroqUntil = Date.distantPast
+    private var useLocalOnly: Bool {
+        Settings.mode == .local || (Settings.mode == .auto && Date() < skipGroqUntil)
+    }
+
+    /// Runs while the user is still talking. Online mode never touches the local models.
+    private func warmModels() {
+        if Settings.mode != .local { groq.warm() }
+        if useLocalOnly && Settings.cleanup { local.warmCleanup() }
+    }
+
+    /// Speech to text on Groq or on this Mac, by mode.
+    private func transcribe(_ parts: [Data]) async throws -> (heard: Transcript, onDevice: Bool) {
+        func onMac() async throws -> Transcript {
+            var all = Transcript(parts: [])
+            for part in parts { all.parts += try await local.transcribe(wav: part).parts }
+            return all
+        }
+        if await MainActor.run(body: { useLocalOnly }) { return (try await onMac(), true) }
+        do {
+            var pieces: [String] = []
+            for part in parts { pieces.append(try await groq.transcribe(wav: part)) }
+            return (Transcript(whisper: pieces.filter { !$0.isEmpty }.joined(separator: " ")), false)
+        } catch where Settings.mode == .auto && error.groqUnavailable {
+            await MainActor.run {
+                skipGroqUntil = Date().addingTimeInterval(300)
+                if Settings.cleanup { local.warmCleanup() }
+            }
+            return (try await onMac(), true)
+        }
+    }
+
+    private func clean(_ heard: Transcript, onDevice: Bool) async throws -> (text: String, model: String) {
+        if !onDevice {
+            do { return (try await groq.cleanup(heard.text, heard.parts.first?.language ?? .hindi), groq.lastCleanupModel) }
+            catch where Settings.mode == .auto && error.groqUnavailable {}
+        }
+        return (try await local.cleanup(heard), Local.cleanupModel)
     }
 
     private var listeningText: String? { EvalClips.on ? "Eval clip \(EvalClips.next)" : nil }
@@ -479,41 +523,44 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             var log: [String: Any] = ["mode": mode == .paste ? "paste" : "note",
                                       "audio_s": round(clip.seconds * 100) / 100,
                                       "raw_audio_s": round(clip.rawSeconds * 100) / 100,
-                                      "stt_model": groq.sttModel].merging(mic) { a, _ in a }
+                                      "run_mode": Settings.mode.rawValue, "language": Settings.language.rawValue].merging(mic) { a, _ in a }
             do {
                 let t0 = Date()
                 // Groq's free tier caps uploads at 25 MB; a clip over 10 min is sent in quiet-cut chunks.
                 let parts = Recorder.splitWav(clip.wav, maxSeconds: 600)
                 if parts.count > 1 { log["chunks"] = parts.count }
-                var pieces: [String] = []
-                for part in parts { pieces.append(try await groq.transcribe(wav: part)) }
-                let raw = pieces.filter { !$0.isEmpty }.joined(separator: " ")
+                let (heard, onDevice) = try await transcribe(parts)
+                let raw = heard.text
+                log["stt_model"] = onDevice ? "tinyasr" : groq.sttModel
                 log["stt_ms"] = ms(since: t0)
+                var note = onDevice ? " · Local" : ""
                 log["raw_chars"] = raw.count
                 var text = raw
                 if useCleanup, !raw.isEmpty {
                     let t1 = Date()
                     do {
-                        text = try await groq.cleanup(raw)
+                        let (cleaned, model) = try await clean(heard, onDevice: onDevice)
+                        text = cleaned
                         log["cleanup_ms"] = ms(since: t1)
-                        log["cleanup_model"] = groq.lastCleanupModel
+                        log["cleanup_model"] = model
                     } catch {
                         // Fallback: raw transcript is better than nothing.
                         log["cleanup_error"] = String(error.localizedDescription.prefix(160))
+                        if onDevice { note += ", not cleaned" }
                     }
                 }
                 log["out_chars"] = text.count
                 if EvalClips.on { EvalClips.save(wav: clip.wav, raw: raw, cleaned: text) }
                 if groq.retries > 0 { log["retries"] = groq.retries; log["retry_reason"] = groq.lastRetryReason }
                 groq.retries = 0; groq.lastRetryReason = nil
-                let final = text
+                let final = text, suffix = note
                 await MainActor.run {
                     guard !final.isEmpty else { self.pill.hide(); return }
                     if mode == .paste {
                         Paster.paste(final)
-                        self.pill.showDone("Pasted")
+                        self.pill.showDone("Pasted" + suffix)
                     } else {
-                        do { try NoteWriter.append(final); self.pill.showDone("Saved to notes") }
+                        do { try NoteWriter.append(final); self.pill.showDone("Saved to notes" + suffix) }
                         catch { self.pill.showMessage("Could not save note") }
                     }
                 }
@@ -615,6 +662,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         clean.target = self
         m.addItem(clean)
         cleanItem = clean
+        let mode = NSMenuItem(title: "Mode", action: nil, keyEquivalent: ""), modes = NSMenu()
+        modeItems = Settings.Mode.allCases.map { m in
+            let i = NSMenuItem(title: m.title, action: #selector(setMode), keyEquivalent: "")
+            i.target = self
+            i.representedObject = m.rawValue
+            i.state = Settings.mode == m ? .on : .off
+            modes.addItem(i)
+            return i
+        }
+        mode.submenu = modes
+        m.addItem(mode)
+        let language = NSMenuItem(title: "Language", action: nil, keyEquivalent: ""), languages = NSMenu()
+        languageItems = Settings.Language.allCases.map { l in
+            let i = NSMenuItem(title: l.title, action: #selector(setLanguage), keyEquivalent: "")
+            i.target = self
+            i.representedObject = l.rawValue
+            i.state = Settings.language == l ? .on : .off
+            languages.addItem(i)
+            return i
+        }
+        language.submenu = languages
+        m.addItem(language)
         let eval = NSMenuItem(title: "Record evaluation clips", action: #selector(toggleEval), keyEquivalent: "")
         eval.state = EvalClips.on ? .on : .off
         eval.target = self
@@ -636,8 +705,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         status.menu = m
     }
 
-    /// The Settings window can flip AI cleanup while the menu is closed.
+    /// The Settings window can change these while the menu is closed.
     func menuNeedsUpdate(_ menu: NSMenu) {
+        for i in languageItems { i.state = i.representedObject as? String == Settings.language.rawValue ? .on : .off }
+        for i in modeItems { i.state = i.representedObject as? String == Settings.mode.rawValue ? .on : .off }
         cleanItem?.state = Settings.cleanup ? .on : .off
         retryItem?.isEnabled = FailedClips.newest != nil
     }
@@ -656,6 +727,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openSettings() { WindowController.settings.show() }
+
+    @objc private func setLanguage(_ item: NSMenuItem) {
+        if let l = (item.representedObject as? String).flatMap(Settings.Language.init) { Settings.language = l }
+    }
+
+    @objc private func setMode(_ item: NSMenuItem) {
+        if let m = (item.representedObject as? String).flatMap(Settings.Mode.init) { Settings.mode = m }
+    }
 
     @objc private func toggleCleanup() { Settings.cleanup.toggle(); buildMenu() }
 
@@ -709,6 +788,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 }
 
+LocalEval.runIfAsked()
 let app = NSApplication.shared
 let delegate = AppDelegate()
 app.delegate = delegate

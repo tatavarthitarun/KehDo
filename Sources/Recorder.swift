@@ -311,6 +311,24 @@ final class Recorder {
         return d
     }
 
+    /// The stretches of speech between pauses, with how many seconds of each are speech and how long the pause before
+    /// it was. Together they cover the whole clip.
+    static func phrases(_ s: [Int16], pause: Double = 0.45, threshold: Double = 500) -> [(range: Range<Int>, speech: Double, pauseBefore: Double)] {
+        let frame = Int(sampleRate * 0.02), limit = Int(pause / 0.02)
+        var loud: [ClosedRange<Int>] = []
+        for f in 0..<(s.count / frame) {
+            var sum = 0.0
+            for i in (f * frame)..<((f + 1) * frame) { sum += Double(s[i]) * Double(s[i]) }
+            guard (sum / Double(frame)).squareRoot() > threshold else { continue }
+            if let last = loud.last, f - last.upperBound <= limit { loud[loud.count - 1] = last.lowerBound...f } else { loud.append(f...f) }
+        }
+        // Cut in the middle of each pause, so quiet word endings are never lost.
+        let cuts = [0] + zip(loud, loud.dropFirst()).map { ($0.upperBound + $1.lowerBound) / 2 * frame } + [s.count]
+        return loud.enumerated().map { i, l in
+            (cuts[i]..<cuts[i + 1], Double(l.count) * 0.02, i == 0 ? 0 : Double(l.lowerBound - loud[i - 1].upperBound) * 0.02)
+        }
+    }
+
     /// Splits a WAV written by `wav(_:)` into chunks of at most `maxSeconds` each, cutting at the
     /// quietest 20 ms frame in the last `searchSeconds` before each boundary. A clip that fits comes back as is.
     /// Groq's free tier rejects uploads over 25 MB; 10 min of 16 kHz Int16 is about 19 MB.

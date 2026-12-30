@@ -9,8 +9,16 @@ APP="build/$APP_NAME.app"
 
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos13.0" \
-  -o "$APP/Contents/MacOS/$APP_NAME" Sources/*.swift
+TINYASR=vendor/tinyasr   # on-device speech-to-text for Local mode
+[ -f "$TINYASR/bundle/tinylid.bin" ] || tools/fetch-tinyasr.sh
+# xcodebuild, not swiftc: MLX (the on-device cleanup model) has Metal shaders. Needs Xcode's Metal Toolchain.
+xcrun metal --version >/dev/null 2>&1 || { echo "Run once: xcodebuild -downloadComponent MetalToolchain"; exit 1; }
+xcodebuild build -scheme "$APP_NAME" -configuration Release -destination "platform=macOS,arch=arm64" \
+  -derivedDataPath build/xcode -onlyUsePackageVersionsFromResolvedFile -skipMacroValidation -quiet
+PRODUCTS=build/xcode/Build/Products/Release
+cp "$PRODUCTS/$APP_NAME" "$APP/Contents/MacOS/$APP_NAME"
+cp -R "$PRODUCTS"/*.bundle "$APP/Contents/Resources/"   # Metal shaders and tokenizer data
+cp -R "$TINYASR/bundle" "$APP/Contents/Resources/tinyasr"
 cp Info.plist "$APP/Contents/Info.plist"
 
 # App icon: drawn by tools/makeicon.swift, then sized into an .icns.

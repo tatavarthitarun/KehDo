@@ -52,6 +52,8 @@ final class Hotkey {
             if let tap { CGEvent.tapEnable(tap: tap, enable: true) }
             return
         }
+        // KehDo's own Cmd-V comes through here too and does not count.
+        if type != .flagsChanged, event.getIntegerValueField(.eventSourceUnixProcessID) != Int64(getpid()) { Paster.userActed() }
         if type == .leftMouseDown || type == .rightMouseDown { cmdDownAt = nil; ctrlDownAt = nil; return } // modifier-click is not a tap
         if type == .keyDown {
             cmdDownAt = nil

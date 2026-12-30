@@ -18,6 +18,7 @@ credentials.json
 
 # build output (trim to the project type)
 build/
+vendor/
 
 # voice clips stay local
 harness/clips/
@@ -28,3 +29,5 @@ harness/results/*/
 __pycache__/
 harness/results/judge-cache.json
 harness/natural_draft.tsv
+.build/
+.swiftpm/

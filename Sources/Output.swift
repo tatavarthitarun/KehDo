@@ -3,7 +3,15 @@ import Security
 
 /// Puts text into the focused app: clipboard + synthetic Cmd-V, then restores the old clipboard.
 enum Paster {
-    static func paste(_ text: String) {
+    /// The app that got the last paste, until the user types or clicks: the cursor is then still right after our text.
+    private static var cursorAfterPaste: pid_t?
+    static func userActed() { cursorAfterPaste = nil }
+
+    static func paste(_ dictated: String) {
+        let target = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        // Back-to-back dictations would otherwise run together: "theek hai.Kal milte hain."
+        let text = target != nil && target == cursorAfterPaste ? " " + dictated : dictated
+        cursorAfterPaste = target
         let pb = NSPasteboard.general
         let saved: [NSPasteboardItem] = (pb.pasteboardItems ?? []).map { item in
             let copy = NSPasteboardItem()

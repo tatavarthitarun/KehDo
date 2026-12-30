@@ -52,6 +52,8 @@ CONFIGS = {
     "prod": ("whisper-large-v3", True, "qwen/qwen3.8-27b", "none"),
 }
 PROD = "prod"
+LOCAL = "local"  # the built app's own Local mode (build/KehDo.app --local-eval): no Groq, no quota
+APP = ROOT / "build" / "KehDo.app" / "Contents" / "MacOS" / "KehDo"
 DEFAULT_CONFIGS = [c for c in CONFIGS if c != PROD]  # prod only on request / --gate (rate limits)
 FALLBACK = ("openai/gpt-oss-20b", "low")
 RETRIES = [0]  # 429 sleeps so far; records whose calls bumped it are marked retried
@@ -219,9 +221,35 @@ def esc(s):
     return s.replace("\\", "\\\\").replace("\n", "\\n").replace("|", "\\|")
 
 
+def run_local(present, ctx):
+    files = {str(ctx["clips"] / f"{r['id']}.wav"): r for r in present}
+    p = subprocess.run([str(APP), "--local-eval", *files], capture_output=True, text=True)
+    results = []
+    for line in p.stdout.splitlines():
+        j = json.loads(line)
+        r, text = files[j["file"]], j.get("text") or j.get("raw", "")
+        stt_ms, c_ms = round(j.get("stt_ms", 0)), round(j.get("cleanup_ms", 0))
+        rec = {"config": LOCAL, "kind": "clip", "id": r["id"], "category": r["category"], "say": r["say"],
+               "expected": r["expected"], "input": j.get("raw", "") if r["category"] == "natural" else r["say"],
+               "stt_text": j.get("raw", ""), "got": text, "wer": wer(r["expected"], text),
+               "devanagari": has_devanagari(text), "stt_ms": stt_ms, "cleanup_ms": c_ms, "total_ms": stt_ms + c_ms,
+               "retried": False, **evals.rules(text, r["expected"])}
+        if "error" in j:
+            print(f"  local {r['id']}: {j['error']}", file=sys.stderr)
+            rec["error"] = j["error"]
+        results.append(rec)
+    if len(results) != len(files):
+        raise SystemExit(f"local mode returned {len(results)} of {len(files)} clips: {p.stderr[-300:]}")
+    return results
+
+
 def run_clips(present, names, ctx):
     cache, results = {}, []
     for n in names:
+        if n == LOCAL:
+            results += run_local(present, ctx)
+            print(f"done {n}", file=sys.stderr)
+            continue
         stt_model, use_prompt, c_model, effort = CONFIGS[n]
         prod = n == PROD
         sp = evals.stt_prompt(ctx["stt_base"], ctx["words"] if prod else []) if use_prompt else ""
@@ -341,8 +369,10 @@ def main():
         args.configs, args.judge = PROD, True
     names = [c.strip() for c in args.configs.split(",") if c.strip()]
     for n in names:
-        if n not in CONFIGS:
-            raise SystemExit(f"unknown config {n}; choose from {', '.join(CONFIGS)}")
+        if n not in CONFIGS and n != LOCAL:
+            raise SystemExit(f"unknown config {n}; choose from {', '.join(CONFIGS)}, {LOCAL}")
+    if LOCAL in names and (args.dry_run or args.cleanup_only or args.gate):
+        raise SystemExit("local runs on clips only: python3 harness/run.py --configs local")
     if args.accept_drafts:
         print(f"accepted {evals.accept_drafts(HERE / 'script.tsv', HERE / 'natural_draft.tsv')} drafts")
         return
@@ -356,7 +386,8 @@ def main():
         present = present[:args.limit]
     ctx = {"dry": args.dry_run, "clips": clips, "key": None, "system": None, "stt_base": load_stt_prompt(), "words": []}
     if not args.dry_run:
-        ctx["key"], ctx["system"] = get_key(), load_cleanup_prompt()
+        ctx["key"] = get_key() if set(names) != {LOCAL} else None
+        ctx["system"] = load_cleanup_prompt()
         ctx["words"] = evals.prod_vocab() if PROD in names else []
     if args.draft_expected:
         return draft_expected(rows, ctx, args.dry_run)

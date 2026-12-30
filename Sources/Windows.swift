@@ -327,6 +327,9 @@ private struct SettingsView: View {
     @State private var login = SMAppService.mainApp.status == .enabled
     @State private var notesPath = NoteWriter.folder.path
     @State private var vocab = Settings.vocabulary
+    @State private var mode = Settings.mode
+    @State private var language = Settings.language
+    @ObservedObject private var gemma = GemmaDownload.shared
     @State private var stt = Settings.sttModel
     @State private var cleanupModel = Settings.cleanupModel
     @State private var voice = Speaker.voice(Settings.speechVoice)?.identifier ?? ""
@@ -377,7 +380,7 @@ private struct SettingsView: View {
             }
         }
         .frame(width: 680, height: 460)
-        .onAppear { s.refresh(); notesPath = NoteWriter.folder.path }
+        .onAppear { s.refresh(); notesPath = NoteWriter.folder.path; mode = Settings.mode; language = Settings.language }
     }
 
     private var general: some View {
@@ -468,20 +471,63 @@ private struct SettingsView: View {
 
     private var models: some View {
         VStack(alignment: .leading, spacing: 20) {
-            Box(title: "Speech-to-text") {
+            Box(title: "Language") {
+                Picker("", selection: Binding(get: { language }, set: { language = $0; Settings.language = $0 })) {
+                    ForEach(Settings.Language.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.labelsHidden()
+                Hint("Hindi and Telugu are typed in English letters. Also in the menu under Language.")
+                if language == .auto { Hint("Pause briefly when you change between Hindi and Telugu. Mixing the two in one sentence does not work.") }
+            }
+            Box(title: "Where dictation runs") {
+                Picker("", selection: Binding(get: { mode }, set: { mode = $0; Settings.mode = $0 })) {
+                    ForEach(Settings.Mode.allCases, id: \.self) { Text($0.title).tag($0) }
+                }.labelsHidden()
+                switch mode {
+                case .online: Hint("Audio and text go to Groq. Nothing is loaded on this Mac.")
+                case .auto: Hint("Uses Groq. With no internet or no Groq quota left, this Mac takes over.")
+                case .local: Hint("Dictation never leaves this Mac. Read aloud has its own engine setting.")
+                }
+                if mode != .online {
+                    localCleanup
+                }
+            }
+            Box(title: "Groq speech-to-text") {
                 Picker("", selection: Binding(get: { stt }, set: { stt = $0; Settings.sttModel = $0 })) {
                     Text("whisper-large-v3 (best for Hinglish)").tag("whisper-large-v3")
                     Text("whisper-large-v3-turbo (faster, may translate Hindi to English)").tag("whisper-large-v3-turbo")
                 }.labelsHidden()
                 Hint("Turns your voice into raw text. The turbo model is quicker but can turn Hindi into English.")
             }
-            Box(title: "Cleanup") {
+            Box(title: "Groq cleanup") {
                 Picker("", selection: Binding(get: { cleanupModel }, set: { cleanupModel = $0; Settings.cleanupModel = $0 })) {
                     Text("qwen/qwen3.8-27b").tag("qwen/qwen3.8-27b")
                     Text("openai/gpt-oss-20b").tag("openai/gpt-oss-20b")
                 }.labelsHidden()
                 Hint("Tidies the raw text: punctuation, filler words, spelling. Only used when AI cleanup is on.")
             }
+        }
+    }
+
+    @ViewBuilder private var localCleanup: some View {
+        let size = ByteCountFormatter.string(fromByteCount: GemmaFiles.totalBytes, countStyle: .file)
+        if let f = gemma.fraction {
+            HStack {
+                ProgressView(value: f).tint(accent)
+                Text("\(Int(f * 100))%").font(.system(size: 12).monospacedDigit()).frame(width: 40)
+                Button("Cancel") { gemma.cancel() }
+            }
+            Hint("Downloading the cleanup model (\(size)). You can close this window.")
+        } else if gemma.ready {
+            HStack {
+                Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                Text("Local cleanup is ready").font(.system(size: 13))
+                Spacer()
+                Button("Delete model") { gemma.delete() }
+            }
+            Hint("Uses about 5 GB of memory while you dictate on this Mac and frees it after \(Local.idleMinutes) idle minutes. When memory is short, KehDo pastes the raw text.")
+        } else {
+            Button("Download cleanup model (\(size))") { gemma.start() }.buttonStyle(AccentButtonStyle())
+            Hint(gemma.error ?? "Until it is downloaded, text from this Mac is pasted raw: filler words stay and Hindi comes out in Devanagari.")
         }
     }
 
@@ -509,7 +555,7 @@ private struct SettingsView: View {
             Link("github.com/tatavarthitarun/KehDo", destination: URL(string: "https://github.com/tatavarthitarun/KehDo")!)
                 .font(.system(size: 13))
             Text("Built with heart. Rise with purpose. ❤️🎈").font(.system(size: 13)).padding(.top, 8)
-            Hint("Audio goes to Groq only while you hold the key. Nothing is recorded to disk.").multilineTextAlignment(.center)
+            Hint("Audio goes to Groq only while you hold the key, and never in Local mode. It is saved to disk only if a dictation fails, so you can retry it.").multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 16)
